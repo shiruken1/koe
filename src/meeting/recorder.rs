@@ -1,6 +1,8 @@
 use anyhow::{Context, Result};
 use std::collections::VecDeque;
 use std::process::Stdio;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 use tokio::sync::{mpsc, watch};
@@ -169,15 +171,28 @@ pub fn build_pw_record_args(speaker: Speaker, target: Option<&str>) -> Vec<Strin
 
 /// Spawn a `pw-record` capture task that reads 16 kHz mono f32 PCM and emits
 /// utterance chunks until `stop_rx` signals `true` or the process exits.
+pub struct CaptureOptions {
+    pub speaker: Speaker,
+    pub target: Option<String>,
+    pub silence_split_ms: u64,
+    pub max_chunk_sec: u64,
+    pub min_chunk_ms: u64,
+}
+
 pub fn spawn_channel_capture(
-    speaker: Speaker,
-    target: Option<String>,
-    silence_split_ms: u64,
-    max_chunk_sec: u64,
-    min_chunk_ms: u64,
+    opts: CaptureOptions,
     chunk_tx: mpsc::Sender<AudioChunk>,
     mut stop_rx: watch::Receiver<bool>,
+    active_channels: Arc<AtomicUsize>,
+    capture_error: Arc<Mutex<Option<String>>>,
 ) -> Result<tokio::task::JoinHandle<()>> {
+    let CaptureOptions {
+        speaker,
+        target,
+        silence_split_ms,
+        max_chunk_sec,
+        min_chunk_ms,
+    } = opts;
     let args = build_pw_record_args(speaker, target.as_deref());
     let mut child = Command::new("pw-record")
         .args(&args)
@@ -198,7 +213,10 @@ pub fn spawn_channel_capture(
         .take()
         .context("taking stdout from pw-record")?;
 
+    active_channels.fetch_add(1, Ordering::AcqRel);
+
     let handle = tokio::spawn(async move {
+        let mut unexpected_reason: Option<String> = None;
         let mut chunker =
             UtteranceChunker::new(speaker, silence_split_ms, max_chunk_sec, min_chunk_ms);
         let frame_bytes = FRAME_SAMPLES * std::mem::size_of::<f32>();
@@ -222,7 +240,14 @@ pub fn spawn_channel_capture(
 
             match read_res {
                 Ok(0) => {
-                    tracing::debug!("pw-record ({:?}) reached EOF", speaker);
+                    if !*stop_rx.borrow() {
+                        unexpected_reason = Some(format!(
+                            "pw-record ({:?}) exited unexpectedly (EOF)",
+                            speaker
+                        ));
+                    } else {
+                        tracing::debug!("pw-record ({:?}) reached EOF", speaker);
+                    }
                     break;
                 }
                 Ok(n) => {
@@ -242,6 +267,10 @@ pub fn spawn_channel_capture(
                     }
                 }
                 Err(e) => {
+                    if !*stop_rx.borrow() {
+                        unexpected_reason =
+                            Some(format!("pw-record ({:?}) read error: {}", speaker, e));
+                    }
                     tracing::warn!("pw-record ({:?}) read error: {}", speaker, e);
                     break;
                 }
@@ -265,9 +294,26 @@ pub fn spawn_channel_capture(
             let _ = chunk_tx.send(final_chunk).await;
         }
 
-        let _ = child.kill().await;
-        let _ = child.wait().await;
-        tracing::debug!("pw-record ({:?}) stopped cleanly", speaker);
+        if *stop_rx.borrow() {
+            let _ = child.kill().await;
+            let _ = child.wait().await;
+            tracing::debug!("pw-record ({:?}) stopped cleanly", speaker);
+        } else {
+            let status = child.wait().await;
+            let reason = match (unexpected_reason, status) {
+                (Some(r), Ok(st)) => format!("{} (status: {})", r, st),
+                (Some(r), Err(e)) => format!("{} (wait err: {})", r, e),
+                (None, Ok(st)) => format!("pw-record ({:?}) exited unexpectedly: {}", speaker, st),
+                (None, Err(e)) => format!("pw-record ({:?}) wait error: {}", speaker, e),
+            };
+            tracing::error!("{}", reason);
+            if let Ok(mut guard) = capture_error.lock() {
+                if guard.is_none() {
+                    *guard = Some(reason);
+                }
+            }
+        }
+        active_channels.fetch_sub(1, Ordering::AcqRel);
     });
 
     Ok(handle)

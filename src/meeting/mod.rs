@@ -5,7 +5,7 @@ use anyhow::{Context, Result};
 use chrono::{DateTime, Local};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
@@ -24,6 +24,7 @@ pub struct MeetingResult {
     pub markdown_path: PathBuf,
     pub segment_count: usize,
     pub duration_sec: u64,
+    pub incomplete: bool,
 }
 
 /// Snapshot of a currently active meeting session.
@@ -52,9 +53,26 @@ pub struct MeetingSession {
     capture_handles: Vec<JoinHandle<()>>,
     worker_handle: JoinHandle<Vec<MeetingSegment>>,
     segment_count: Arc<AtomicUsize>,
+    active_channels: Arc<AtomicUsize>,
+    capture_error: Arc<Mutex<Option<String>>>,
 }
 
 impl MeetingSession {
+    /// Returns an error description if every capture channel exited unexpectedly.
+    pub fn unexpected_capture_failure(&self) -> Option<String> {
+        if self.active_channels.load(Ordering::Acquire) == 0 {
+            let reason = self
+                .capture_error
+                .lock()
+                .ok()
+                .and_then(|g| g.clone())
+                .unwrap_or_else(|| "all PipeWire capture streams exited unexpectedly".to_string());
+            Some(reason)
+        } else {
+            None
+        }
+    }
+
     pub fn info(&self) -> ActiveMeetingInfo {
         let elapsed = Local::now()
             .signed_duration_since(self.started_at)
@@ -106,28 +124,38 @@ impl MeetingSession {
         let (stop_tx, stop_rx) = watch::channel(false);
         let (chunk_tx, mut chunk_rx) = mpsc::channel::<recorder::AudioChunk>(64);
 
+        let active_channels = Arc::new(AtomicUsize::new(0));
+        let capture_error: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
         let mut capture_handles = Vec::new();
         let mic_handle = recorder::spawn_channel_capture(
-            Speaker::Me,
-            config.meeting.mic_target.clone(),
-            config.meeting.silence_split_ms,
-            config.meeting.max_chunk_sec,
-            config.meeting.min_chunk_ms,
+            recorder::CaptureOptions {
+                speaker: Speaker::Me,
+                target: config.meeting.mic_target.clone(),
+                silence_split_ms: config.meeting.silence_split_ms,
+                max_chunk_sec: config.meeting.max_chunk_sec,
+                min_chunk_ms: config.meeting.min_chunk_ms,
+            },
             chunk_tx.clone(),
             stop_rx.clone(),
+            Arc::clone(&active_channels),
+            Arc::clone(&capture_error),
         )
         .context("starting microphone capture for meeting")?;
         capture_handles.push(mic_handle);
 
         if config.meeting.capture_system_audio {
             match recorder::spawn_channel_capture(
-                Speaker::Others,
-                config.meeting.sink_target.clone(),
-                config.meeting.silence_split_ms,
-                config.meeting.max_chunk_sec,
-                config.meeting.min_chunk_ms,
+                recorder::CaptureOptions {
+                    speaker: Speaker::Others,
+                    target: config.meeting.sink_target.clone(),
+                    silence_split_ms: config.meeting.silence_split_ms,
+                    max_chunk_sec: config.meeting.max_chunk_sec,
+                    min_chunk_ms: config.meeting.min_chunk_ms,
+                },
                 chunk_tx.clone(),
                 stop_rx.clone(),
+                Arc::clone(&active_channels),
+                Arc::clone(&capture_error),
             ) {
                 Ok(handle) => capture_handles.push(handle),
                 Err(e) => {
@@ -227,45 +255,70 @@ impl MeetingSession {
             capture_handles,
             worker_handle,
             segment_count,
+            active_channels,
+            capture_error,
         })
     }
 
     /// Stop capture, drain queued audio chunks, and write the final Markdown file.
-    pub async fn stop(self) -> Result<MeetingResult> {
+    pub async fn stop(mut self) -> Result<MeetingResult> {
         let ended_at = Local::now();
         let duration_sec = ended_at
             .signed_duration_since(self.started_at)
             .num_seconds()
             .max(0) as u64;
 
+        let had_capture_error = self
+            .capture_error
+            .lock()
+            .ok()
+            .and_then(|g| g.clone())
+            .is_some();
+
         let _ = self.stop_tx.send(true);
 
-        for handle in self.capture_handles {
-            if tokio::time::timeout(Duration::from_secs(5), handle)
+        for mut handle in self.capture_handles {
+            if tokio::time::timeout(Duration::from_secs(5), &mut handle)
                 .await
                 .is_err()
             {
-                tracing::warn!("Meeting capture task timed out during stop");
+                tracing::warn!("Meeting capture task timed out during stop; aborting");
+                handle.abort();
+                let _ = handle.await;
             }
         }
 
-        let mut segments =
-            match tokio::time::timeout(Duration::from_secs(90), self.worker_handle).await {
-                Ok(Ok(segs)) => segs,
-                Ok(Err(e)) => {
-                    tracing::error!("Meeting worker panicked: {}; recovering from JSONL log", e);
-                    writer::load_segments(&self.raw_log_path).unwrap_or_default()
-                }
-                Err(_) => {
-                    tracing::warn!(
-                        "Meeting worker drain timed out after 90s; recovering from JSONL log"
+        let mut incomplete = had_capture_error;
+        let mut segments = match tokio::time::timeout(
+            Duration::from_secs(90),
+            &mut self.worker_handle,
+        )
+        .await
+        {
+            Ok(Ok(segs)) => segs,
+            Ok(Err(e)) => {
+                incomplete = true;
+                tracing::error!("Meeting worker panicked: {}; recovering from JSONL log", e);
+                writer::load_segments(&self.raw_log_path).unwrap_or_default()
+            }
+            Err(_) => {
+                incomplete = true;
+                tracing::warn!(
+                        "Meeting worker drain timed out after 90s; aborting worker and recovering from JSONL log"
                     );
-                    writer::load_segments(&self.raw_log_path).unwrap_or_default()
-                }
-            };
+                self.worker_handle.abort();
+                let _ = self.worker_handle.await;
+                writer::load_segments(&self.raw_log_path).unwrap_or_default()
+            }
+        };
 
         writer::sort_segments(&mut segments);
 
+        let status = if incomplete {
+            "incomplete"
+        } else {
+            "completed"
+        };
         let meta = MeetingMeta {
             schema: writer::MEETING_SCHEMA.to_string(),
             id: self.id.clone(),
@@ -278,6 +331,7 @@ impl MeetingSession {
             stt_engine: self.stt_engine,
             dictionary_applied: self.dictionary_applied,
             segment_count: segments.len(),
+            status: status.to_string(),
             raw_log: self.raw_log_path.clone(),
         };
 
@@ -287,10 +341,11 @@ impl MeetingSession {
                 .context("writing final meeting markdown")?;
 
         tracing::info!(
-            "Meeting session saved: path={} segments={} duration={}s",
+            "Meeting session saved: path={} segments={} duration={}s status={}",
             markdown_path.display(),
             segments.len(),
-            duration_sec
+            duration_sec,
+            status
         );
 
         Ok(MeetingResult {
@@ -298,6 +353,7 @@ impl MeetingSession {
             markdown_path,
             segment_count: segments.len(),
             duration_sec,
+            incomplete,
         })
     }
 }
@@ -317,7 +373,6 @@ mod tests {
     #[async_trait]
     impl SpeechRecognizer for StubRecognizer {
         async fn transcribe(&self, audio: &AudioData) -> Result<String> {
-            // Distinguish speakers by synthetic amplitude in test audio
             let amp = audio.samples.first().copied().unwrap_or(0.0);
             if amp > 0.4 {
                 Ok("ラストでウブンツ対応を進める".to_string())
@@ -343,7 +398,6 @@ mod tests {
             .insert("パイプワイヤー".to_string(), "PipeWire".to_string());
 
         let (chunk_tx, mut chunk_rx) = mpsc::channel::<recorder::AudioChunk>(8);
-        // Send Others first (later timestamp) and Me second (earlier timestamp) to verify chronological sort
         chunk_tx
             .send(recorder::AudioChunk {
                 speaker: Speaker::Others,
@@ -406,12 +460,14 @@ mod tests {
             stt_engine: "whisper_local".to_string(),
             dictionary_applied: true,
             segment_count: segments.len(),
+            status: "completed".to_string(),
             raw_log: raw_log_path.clone(),
         };
         let md = writer::render_markdown(&meta, &segments);
         let md_path = writer::write_markdown_atomic(&out_dir, &filename, &md).unwrap();
 
         let saved = std::fs::read_to_string(&md_path).unwrap();
+        assert!(saved.contains("status: \"completed\""));
         let pos_me = saved
             .find("- [00:05] **自分**: RustでUbuntu対応を進める")
             .expect("Me line with dictionary applied missing");
@@ -423,7 +479,6 @@ mod tests {
             "segments must be chronologically ordered"
         );
 
-        // Ensure zero WAV files exist anywhere under tmp
         for entry in std::fs::read_dir(&out_dir).unwrap() {
             let p = entry.unwrap().path();
             assert_ne!(p.extension().and_then(|e| e.to_str()), Some("wav"));

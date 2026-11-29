@@ -556,8 +556,41 @@ pub async fn run_daemon(mut config: config::Config, cli_no_context: bool) -> Res
         }
 
         let hotkey_event = hotkey_rx.recv_timeout(Duration::from_millis(100));
+        if state == AppState::MeetingRecording {
+            if let Some(reason) = meeting_session
+                .as_ref()
+                .and_then(|s| s.unexpected_capture_failure())
+            {
+                tracing::error!("Meeting capture exited unexpectedly: {}", reason);
+                if let Some(session) = meeting_session.take() {
+                    let res = session.stop().await;
+                    state = AppState::Idle;
+                    notify_state_change(
+                        &state,
+                        &dbus_emitter,
+                        #[cfg(feature = "gui")]
+                        &tray_handle,
+                        #[cfg(feature = "gui")]
+                        &indicator_tx,
+                    )
+                    .await;
+                    let saved_path = res.as_ref().ok().map(|s| s.markdown_path.as_path());
+                    if let Some(ref emitter) = dbus_emitter {
+                        emitter.notify_meeting_error(&reason, saved_path);
+                    }
+                }
+            }
+        }
+
         while let Ok(envelope) = ipc_rx.try_recv() {
             let ipc::IpcEnvelope { request, reply } = envelope;
+            if reply.is_closed() {
+                tracing::warn!(
+                    "Skipping expired IPC request {:?} (client already timed out)",
+                    request
+                );
+                continue;
+            }
             match request {
                 ipc::IpcRequest::GetStatus => {
                     tracing::info!("IPC: GetStatus request (state={})", state);
@@ -651,6 +684,7 @@ pub async fn run_daemon(mut config: config::Config, cli_no_context: bool) -> Res
                                     markdown_path: saved.markdown_path.display().to_string(),
                                     segment_count: saved.segment_count,
                                     duration_sec: saved.duration_sec,
+                                    incomplete: saved.incomplete,
                                 });
                             }
                             Err(e) => {

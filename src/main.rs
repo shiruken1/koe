@@ -162,6 +162,7 @@ fn run_meeting_command(action: MeetingCommands) -> Result<()> {
                     markdown_path,
                     segment_count,
                     duration_sec,
+                    incomplete,
                 } => {
                     if json {
                         println!(
@@ -171,10 +172,16 @@ fn run_meeting_command(action: MeetingCommands) -> Result<()> {
                                 "markdown_path": markdown_path,
                                 "segment_count": segment_count,
                                 "duration_sec": duration_sec,
+                                "incomplete": incomplete,
                             }))?
                         );
                     } else if path {
                         println!("{}", markdown_path);
+                    } else if incomplete {
+                        println!(
+                            "Saved partial meeting ({} segments, {}s; incomplete): {}",
+                            segment_count, duration_sec, markdown_path
+                        );
                     } else {
                         println!(
                             "Saved meeting ({} segments, {}s): {}",

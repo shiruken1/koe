@@ -46,6 +46,7 @@ pub struct MeetingMeta {
     pub stt_engine: String,
     pub dictionary_applied: bool,
     pub segment_count: usize,
+    pub status: String,
     pub raw_log: PathBuf,
 }
 
@@ -186,6 +187,7 @@ pub fn render_markdown(meta: &MeetingMeta, segments: &[MeetingSegment]) -> Strin
         meta.dictionary_applied
     ));
     out.push_str(&format!("segment_count: {}\n", meta.segment_count));
+    out.push_str(&format!("status: {}\n", yaml_quote(&meta.status)));
     out.push_str(&format!(
         "raw_log: {}\n",
         yaml_quote(&meta.raw_log.display().to_string())
@@ -462,6 +464,7 @@ mod tests {
             stt_engine: "whisper_local".to_string(),
             dictionary_applied: true,
             segment_count: loaded.len(),
+            status: "completed".to_string(),
             raw_log: log_path.clone(),
         };
         let md = render_markdown(&meta, &loaded);

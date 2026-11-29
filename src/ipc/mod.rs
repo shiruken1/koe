@@ -37,6 +37,8 @@ pub enum IpcResponse {
         markdown_path: String,
         segment_count: usize,
         duration_sec: u64,
+        #[serde(default)]
+        incomplete: bool,
     },
     MeetingStatus {
         active: bool,
