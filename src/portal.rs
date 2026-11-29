@@ -81,7 +81,10 @@ fn is_permanent_portal_error(error: &ashpd::Error) -> bool {
 /// restarting mid-call, and is worth retrying.
 fn registration_error(error: zbus::Error) -> anyhow::Error {
     match error {
-        zbus::Error::MethodError(..) => Permanent(format!(
+        // zbus 6 reports error replies named by `fdo::Error` (such as
+        // UnknownObject) as `Error::FDO` and all other error replies as
+        // `MethodError`; both are the portal's answer.
+        zbus::Error::MethodError(..) | zbus::Error::FDO(..) => Permanent(format!(
             "registering Koe desktop identity; install its desktop file first: {error}"
         ))
         .into(),
