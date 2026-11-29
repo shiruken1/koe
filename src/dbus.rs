@@ -165,6 +165,44 @@ impl DbusEmitter {
         });
     }
 
+    /// Desktop notification when a meeting transcript Markdown file is saved.
+    pub fn notify_meeting_saved(&self, path: &std::path::Path, segment_count: usize) {
+        let connection = self.connection.clone();
+        let body = format!(
+            "{}件の発話を保存しました: {}",
+            segment_count,
+            path.display()
+        );
+        tokio::spawn(async move {
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+                let proxy = zbus::Proxy::new(
+                    &connection,
+                    "org.freedesktop.Notifications",
+                    "/org/freedesktop/Notifications",
+                    "org.freedesktop.Notifications",
+                )
+                .await?;
+                let _: u32 = proxy
+                    .call(
+                        "Notify",
+                        &(
+                            "Koe",
+                            0u32,
+                            "audio-input-microphone",
+                            "Koe — 会議の文字起こしを保存しました",
+                            body,
+                            Vec::<String>::new(),
+                            std::collections::HashMap::<String, zbus::zvariant::Value>::new(),
+                            -1i32,
+                        ),
+                    )
+                    .await?;
+                Ok::<(), zbus::Error>(())
+            })
+            .await;
+        });
+    }
+
     /// Emit an `AudioLevel` signal with the given RMS level.
     pub async fn emit_audio_level(&self, level: f64) {
         let object_server = self.connection.object_server();

@@ -57,7 +57,7 @@ impl Tray for KoeTray {
 pub fn icon_for_state(state: &str) -> &'static str {
     match state {
         "Idle" => "audio-input-microphone",
-        "Recording" => "media-record",
+        "Recording" | "MeetingRecording" => "media-record",
         "Processing" => "emblem-synchronizing",
         "Typing" => "input-keyboard",
         _ => "audio-input-microphone",

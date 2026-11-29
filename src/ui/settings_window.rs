@@ -112,6 +112,7 @@ impl Widgets {
             limits: Default::default(),
             vad: Default::default(),
             live: Default::default(),
+            meeting: Default::default(),
         }
     }
 }
@@ -235,6 +236,7 @@ fn preserve_unexposed_config(mut config: Config, existing: Config) -> Config {
     }
     config.vad = existing.vad;
     config.live = existing.live;
+    config.meeting = existing.meeting;
     config
 }
 
@@ -284,6 +286,7 @@ fn default_config() -> Config {
         limits: Default::default(),
         vad: Default::default(),
         live: Default::default(),
+        meeting: Default::default(),
     }
 }
 

@@ -23,6 +23,94 @@ pub struct Config {
     pub vad: VadConfig,
     #[serde(default)]
     pub live: LiveConfig,
+    #[serde(default)]
+    pub meeting: MeetingConfig,
+}
+
+/// Meeting recording and Markdown transcript settings.
+#[derive(Debug, Deserialize, Serialize, Clone, PartialEq)]
+pub struct MeetingConfig {
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default = "default_true")]
+    pub auto_detect: bool,
+    #[serde(default = "default_meeting_output_dir")]
+    pub output_dir: String,
+    #[serde(default = "default_meeting_logs_dir")]
+    pub logs_dir: String,
+    #[serde(default = "default_meeting_watch_apps")]
+    pub watch_apps: Vec<String>,
+    #[serde(default = "default_meeting_detect_debounce_sec")]
+    pub detect_debounce_sec: u64,
+    #[serde(default = "default_meeting_end_grace_sec")]
+    pub end_grace_sec: u64,
+    #[serde(default = "default_meeting_silence_split_ms")]
+    pub silence_split_ms: u64,
+    #[serde(default = "default_meeting_max_chunk_sec")]
+    pub max_chunk_sec: u64,
+    #[serde(default = "default_meeting_min_chunk_ms")]
+    pub min_chunk_ms: u64,
+    #[serde(default = "default_true")]
+    pub capture_system_audio: bool,
+    #[serde(default)]
+    pub mic_target: Option<String>,
+    #[serde(default)]
+    pub sink_target: Option<String>,
+}
+
+impl Default for MeetingConfig {
+    fn default() -> Self {
+        Self {
+            enabled: default_true(),
+            auto_detect: default_true(),
+            output_dir: default_meeting_output_dir(),
+            logs_dir: default_meeting_logs_dir(),
+            watch_apps: default_meeting_watch_apps(),
+            detect_debounce_sec: default_meeting_detect_debounce_sec(),
+            end_grace_sec: default_meeting_end_grace_sec(),
+            silence_split_ms: default_meeting_silence_split_ms(),
+            max_chunk_sec: default_meeting_max_chunk_sec(),
+            min_chunk_ms: default_meeting_min_chunk_ms(),
+            capture_system_audio: default_true(),
+            mic_target: None,
+            sink_target: None,
+        }
+    }
+}
+
+fn default_meeting_output_dir() -> String {
+    "~/.local/share/koe/meetings".to_string()
+}
+fn default_meeting_logs_dir() -> String {
+    "~/.local/share/koe/meeting-logs".to_string()
+}
+fn default_meeting_watch_apps() -> Vec<String> {
+    vec![
+        "zoom".to_string(),
+        "slack".to_string(),
+        "teams".to_string(),
+        "discord".to_string(),
+        "chrome".to_string(),
+        "chromium".to_string(),
+        "firefox".to_string(),
+        "brave".to_string(),
+        "vivaldi".to_string(),
+    ]
+}
+fn default_meeting_detect_debounce_sec() -> u64 {
+    8
+}
+fn default_meeting_end_grace_sec() -> u64 {
+    20
+}
+fn default_meeting_silence_split_ms() -> u64 {
+    1200
+}
+fn default_meeting_max_chunk_sec() -> u64 {
+    25
+}
+fn default_meeting_min_chunk_ms() -> u64 {
+    400
 }
 
 /// Live transcript: transcribe repeatedly while recording and show the text
@@ -546,6 +634,34 @@ impl Config {
         expand_path(&self.history.dir)
     }
 
+    /// Resolve the meeting Markdown output directory path (expand ~).
+    pub fn meeting_output_dir(&self) -> PathBuf {
+        expand_path(&self.meeting.output_dir)
+    }
+
+    /// Resolve the meeting raw JSONL logs directory path (expand ~).
+    pub fn meeting_logs_dir(&self) -> PathBuf {
+        expand_path(&self.meeting.logs_dir)
+    }
+
+    /// Resolve the active recognition language string.
+    pub fn recognition_language(&self) -> String {
+        match self.recognition.engine {
+            RecognitionEngine::WhisperLocal => self
+                .recognition
+                .whisper_local
+                .as_ref()
+                .map(|w| w.language.clone())
+                .unwrap_or_else(default_language),
+            RecognitionEngine::OpenaiApi => self
+                .recognition
+                .openai_api
+                .as_ref()
+                .map(|o| o.language.clone())
+                .unwrap_or_else(default_language),
+        }
+    }
+
     /// Resolve dictionary paths (expand ~).
     pub fn dictionary_paths(&self) -> Vec<PathBuf> {
         self.dictionaries
@@ -640,6 +756,7 @@ mod tests {
             limits: LimitsConfig::default(),
             vad: VadConfig::default(),
             live: LiveConfig::default(),
+            meeting: MeetingConfig::default(),
         };
 
         // Save to temp file
