@@ -5,7 +5,7 @@ use tokio::task::JoinHandle;
 
 use crate::ipc;
 use crate::{
-    ai, audio, config, context, dbus, dictionary, history::History, hotkey, input, memory,
+    ai, audio, config, context, dbus, dictionary, history::History, hotkey, input, meeting, memory,
     recognition, sound, vad,
 };
 use std::sync::Arc;
@@ -90,6 +90,7 @@ pub enum AppState {
     Recording,
     Processing,
     Typing,
+    MeetingRecording,
 }
 
 impl std::fmt::Display for AppState {
@@ -99,6 +100,7 @@ impl std::fmt::Display for AppState {
             AppState::Recording => write!(f, "Recording"),
             AppState::Processing => write!(f, "Processing"),
             AppState::Typing => write!(f, "Typing"),
+            AppState::MeetingRecording => write!(f, "MeetingRecording"),
         }
     }
 }
@@ -539,6 +541,7 @@ pub async fn run_daemon(mut config: config::Config, cli_no_context: bool) -> Res
     }
 
     let mut state = AppState::Idle;
+    let mut meeting_session: Option<meeting::MeetingSession> = None;
     let mut last_consolidation_entry_count: usize = 0;
     let mut last_chatgpt_problem = None;
     let mut reload_pending = false;
@@ -553,18 +556,173 @@ pub async fn run_daemon(mut config: config::Config, cli_no_context: bool) -> Res
         }
 
         let hotkey_event = hotkey_rx.recv_timeout(Duration::from_millis(100));
-        while let Ok(request) = ipc_rx.try_recv() {
+        if state == AppState::MeetingRecording {
+            if let Some(reason) = meeting_session
+                .as_ref()
+                .and_then(|s| s.unexpected_capture_failure())
+            {
+                tracing::error!("Meeting capture exited unexpectedly: {}", reason);
+                if let Some(session) = meeting_session.take() {
+                    let res = session.stop().await;
+                    state = AppState::Idle;
+                    notify_state_change(
+                        &state,
+                        &dbus_emitter,
+                        #[cfg(feature = "gui")]
+                        &tray_handle,
+                        #[cfg(feature = "gui")]
+                        &indicator_tx,
+                    )
+                    .await;
+                    let saved_path = res.as_ref().ok().map(|s| s.markdown_path.as_path());
+                    if let Some(ref emitter) = dbus_emitter {
+                        emitter.notify_meeting_error(&reason, saved_path);
+                    }
+                }
+            }
+        }
+
+        while let Ok(envelope) = ipc_rx.try_recv() {
+            let ipc::IpcEnvelope { request, reply } = envelope;
+            if reply.is_closed() {
+                tracing::warn!(
+                    "Skipping expired IPC request {:?} (client already timed out)",
+                    request
+                );
+                continue;
+            }
             match request {
                 ipc::IpcRequest::GetStatus => {
                     tracing::info!("IPC: GetStatus request (state={})", state);
+                    let _ = reply.send(ipc::IpcResponse::Status {
+                        state: state.to_string(),
+                        is_recording: matches!(
+                            state,
+                            AppState::Recording | AppState::MeetingRecording
+                        ),
+                    });
                 }
                 ipc::IpcRequest::ReloadConfig => {
                     reload_pending = true;
+                    let _ = reply.send(ipc::IpcResponse::Ok);
                 }
                 ipc::IpcRequest::Shutdown => {
                     tracing::info!("IPC: Shutdown request received");
+                    let _ = reply.send(ipc::IpcResponse::Ok);
                     let _ = shutdown_tx.send(true);
                     break;
+                }
+                ipc::IpcRequest::MeetingStart { title, source_app } => {
+                    if !config.meeting.enabled {
+                        let _ = reply.send(ipc::IpcResponse::Error {
+                            message: "meeting recording is disabled in config.toml".to_string(),
+                        });
+                    } else if state != AppState::Idle || meeting_session.is_some() {
+                        let _ = reply.send(ipc::IpcResponse::Error {
+                            message: format!(
+                                "cannot start meeting while daemon state is {}",
+                                state
+                            ),
+                        });
+                    } else {
+                        match meeting::MeetingSession::start(
+                            &config,
+                            Arc::clone(&recognizer),
+                            vad.clone(),
+                            dictionary.clone(),
+                            title,
+                            source_app,
+                        ) {
+                            Ok(session) => {
+                                let id = session.id.clone();
+                                let title = session.title.clone();
+                                meeting_session = Some(session);
+                                state = AppState::MeetingRecording;
+                                notify_state_change(
+                                    &state,
+                                    &dbus_emitter,
+                                    #[cfg(feature = "gui")]
+                                    &tray_handle,
+                                    #[cfg(feature = "gui")]
+                                    &indicator_tx,
+                                )
+                                .await;
+                                let _ = reply.send(ipc::IpcResponse::MeetingStarted { id, title });
+                            }
+                            Err(e) => {
+                                tracing::error!("Failed to start meeting session: {:#}", e);
+                                let _ = reply.send(ipc::IpcResponse::Error {
+                                    message: format!("{:#}", e),
+                                });
+                            }
+                        }
+                    }
+                }
+                ipc::IpcRequest::MeetingStop => {
+                    if let Some(session) = meeting_session.take() {
+                        let res = session.stop().await;
+                        state = AppState::Idle;
+                        notify_state_change(
+                            &state,
+                            &dbus_emitter,
+                            #[cfg(feature = "gui")]
+                            &tray_handle,
+                            #[cfg(feature = "gui")]
+                            &indicator_tx,
+                        )
+                        .await;
+                        match res {
+                            Ok(saved) => {
+                                if let Some(ref emitter) = dbus_emitter {
+                                    emitter.notify_meeting_saved(
+                                        &saved.markdown_path,
+                                        saved.segment_count,
+                                    );
+                                }
+                                let _ = reply.send(ipc::IpcResponse::MeetingStopped {
+                                    id: saved.id,
+                                    markdown_path: saved.markdown_path.display().to_string(),
+                                    segment_count: saved.segment_count,
+                                    duration_sec: saved.duration_sec,
+                                    incomplete: saved.incomplete,
+                                });
+                            }
+                            Err(e) => {
+                                tracing::error!("Failed to stop meeting session: {:#}", e);
+                                let _ = reply.send(ipc::IpcResponse::Error {
+                                    message: format!("{:#}", e),
+                                });
+                            }
+                        }
+                    } else {
+                        let _ = reply.send(ipc::IpcResponse::Error {
+                            message: "no active meeting session".to_string(),
+                        });
+                    }
+                }
+                ipc::IpcRequest::MeetingStatus => {
+                    let resp = match &meeting_session {
+                        Some(session) => {
+                            let info = session.info();
+                            ipc::IpcResponse::MeetingStatus {
+                                active: true,
+                                id: Some(info.id),
+                                title: Some(info.title),
+                                source_app: Some(info.source_app),
+                                elapsed_sec: info.elapsed_sec,
+                                segment_count: info.segment_count,
+                            }
+                        }
+                        None => ipc::IpcResponse::MeetingStatus {
+                            active: false,
+                            id: None,
+                            title: None,
+                            source_app: None,
+                            elapsed_sec: 0,
+                            segment_count: 0,
+                        },
+                    };
+                    let _ = reply.send(resp);
                 }
             }
         }
@@ -664,7 +822,11 @@ pub async fn run_daemon(mut config: config::Config, cli_no_context: bool) -> Res
 
         match hotkey_event {
             Ok(hotkey::HotkeyEvent::RecordStart) => {
-                if state == AppState::Idle {
+                if state == AppState::MeetingRecording {
+                    tracing::debug!(
+                        "Ignoring hotkey RecordStart while meeting recording is active"
+                    );
+                } else if state == AppState::Idle {
                     tracing::info!(">>> Recording started");
                     // Capture the active window before showing indicator overlay
                     active_window_id = input::capture_active_window();
@@ -1046,6 +1208,19 @@ pub async fn run_daemon(mut config: config::Config, cli_no_context: bool) -> Res
         }
     }
 
+    // Gracefully finalize any active meeting session so transcripts are not lost
+    if let Some(session) = meeting_session.take() {
+        tracing::info!("Finalizing active meeting session before shutdown...");
+        match session.stop().await {
+            Ok(saved) => tracing::info!(
+                "Saved meeting on shutdown: {} ({} segments)",
+                saved.markdown_path.display(),
+                saved.segment_count
+            ),
+            Err(e) => tracing::error!("Failed to save meeting on shutdown: {:#}", e),
+        }
+    }
+
     // Stop audio level task if still running
     if let Some(handle) = audio_level_handle.take() {
         handle.abort();
@@ -1110,6 +1285,7 @@ mod tests {
             (AppState::Recording, "Recording"),
             (AppState::Processing, "Processing"),
             (AppState::Typing, "Typing"),
+            (AppState::MeetingRecording, "MeetingRecording"),
         ];
         for (state, expected) in &states {
             assert_eq!(

@@ -1,6 +1,6 @@
 [package]
 name = "koe"
-version = "0.15.0"
+version = "0.16.0"
 edition = "2021"
 description = "Ubuntu voice input system powered by Whisper + AI post-processing"
 
@@ -105,7 +105,7 @@ depends = "$auto"
 # xdotool/xclip/xprop for X11 input, secret-tool for API keys in the GNOME
 # keyring, canberra-gtk-play for sound feedback. GNOME Wayland input uses
 # portals and needs none of the X11 tools, so they are recommends.
-recommends = "xdotool, xclip, x11-utils, libsecret-tools, gnome-session-canberra"
+recommends = "xdotool, xclip, x11-utils, libsecret-tools, gnome-session-canberra, pipewire-bin"
 assets = [
     ["target/release/koe", "usr/bin/", "755"],
     ["data/io.github.shuhei0866.koe.desktop", "usr/share/applications/", "644"],

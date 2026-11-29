@@ -1,9 +1,11 @@
 use anyhow::{Context, Result};
 use std::sync::mpsc;
+use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixListener;
+use tokio::sync::oneshot;
 
-use super::{IpcRequest, IpcResponse};
+use super::{IpcEnvelope, IpcRequest, IpcResponse};
 
 /// Remove the IPC socket file if it exists.
 pub fn cleanup_socket() {
@@ -18,11 +20,11 @@ pub fn cleanup_socket() {
 }
 
 /// Start the IPC server on a Unix Domain Socket.
-/// Returns a channel receiver for incoming requests.
+/// Returns a channel receiver for incoming requests bundled with reply channels.
 pub async fn start(
     mut shutdown_rx: tokio::sync::watch::Receiver<bool>,
     max_ipc_message_bytes: usize,
-) -> Result<mpsc::Receiver<IpcRequest>> {
+) -> Result<mpsc::Receiver<IpcEnvelope>> {
     let sock_path = super::socket_path();
 
     // Check for already-running instance via the socket
@@ -78,7 +80,7 @@ pub async fn start(
                         Err(e) => {
                             tracing::error!("IPC accept error: {}", e);
                             // Sleep briefly to avoid busy-looping on persistent errors
-                            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                            tokio::time::sleep(Duration::from_secs(1)).await;
                         }
                     }
                 }
@@ -90,7 +92,7 @@ pub async fn start(
 }
 
 /// Read a single newline-terminated line into `buf`, reading at most
-/// `max_bytes` before giving up.  Returns `Ok(true)` when a complete
+/// `max_bytes` before giving up. Returns `Ok(true)` when a complete
 /// line was read, `Ok(false)` on EOF, and sets `*oversize = true` when
 /// the limit was hit before a newline appeared.
 async fn read_line_limited(
@@ -109,8 +111,6 @@ async fn read_line_limited(
         if let Some(pos) = available.iter().position(|&b| b == b'\n') {
             let to_consume = pos + 1; // include the newline
             if buf.len() + to_consume > max_bytes {
-                // Consume everything up to and including the newline so the
-                // stream is positioned at the start of the next message.
                 reader.consume(to_consume);
                 *oversize = true;
                 return Ok(true);
@@ -119,12 +119,10 @@ async fn read_line_limited(
             reader.consume(to_consume);
             return Ok(true);
         }
-        // No newline yet — consume everything available.
         let len = available.len();
         if buf.len() + len > max_bytes {
             reader.consume(len);
             *oversize = true;
-            // Drain remaining bytes until newline or EOF.
             loop {
                 let rest = reader.fill_buf().await?;
                 if rest.is_empty() {
@@ -145,7 +143,7 @@ async fn read_line_limited(
 
 async fn handle_connection_with_limit(
     stream: tokio::net::UnixStream,
-    tx: mpsc::Sender<IpcRequest>,
+    tx: mpsc::Sender<IpcEnvelope>,
     max_message_bytes: usize,
 ) -> Result<()> {
     let (reader, mut writer) = stream.into_split();
@@ -177,21 +175,30 @@ async fn handle_connection_with_limit(
         match serde_json::from_str::<IpcRequest>(trimmed) {
             Ok(request) => {
                 tracing::debug!("IPC request: {:?}", request);
-                let response = match &request {
-                    IpcRequest::GetStatus => {
-                        let _ = tx.send(IpcRequest::GetStatus);
-                        IpcResponse::Status {
-                            state: "idle".to_string(),
-                            is_recording: false,
-                        }
+                let reply_timeout = match request {
+                    IpcRequest::MeetingStop => Duration::from_secs(120),
+                    _ => Duration::from_secs(10),
+                };
+                let (reply_tx, reply_rx) = oneshot::channel();
+                let response = if tx
+                    .send(IpcEnvelope {
+                        request,
+                        reply: reply_tx,
+                    })
+                    .is_err()
+                {
+                    IpcResponse::Error {
+                        message: "daemon event loop is not running".to_string(),
                     }
-                    IpcRequest::ReloadConfig => {
-                        let _ = tx.send(IpcRequest::ReloadConfig);
-                        IpcResponse::Ok
-                    }
-                    IpcRequest::Shutdown => {
-                        let _ = tx.send(IpcRequest::Shutdown);
-                        IpcResponse::Ok
+                } else {
+                    match tokio::time::timeout(reply_timeout, reply_rx).await {
+                        Ok(Ok(resp)) => resp,
+                        Ok(Err(_)) => IpcResponse::Error {
+                            message: "daemon closed IPC reply channel".to_string(),
+                        },
+                        Err(_) => IpcResponse::Error {
+                            message: "timed out waiting for daemon response".to_string(),
+                        },
                     }
                 };
 
