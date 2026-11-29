@@ -267,6 +267,40 @@ impl DbusEmitter {
         });
     }
 
+    /// Desktop notification when a meeting recording starts.
+    pub fn notify_meeting_started(&self, title: &str) {
+        let connection = self.connection.clone();
+        let body = format!("{}（録音中は通常の音声入力を停止します）", title);
+        tokio::spawn(async move {
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+                let proxy = zbus::Proxy::new(
+                    &connection,
+                    "org.freedesktop.Notifications",
+                    "/org/freedesktop/Notifications",
+                    "org.freedesktop.Notifications",
+                )
+                .await?;
+                let _: u32 = proxy
+                    .call(
+                        "Notify",
+                        &(
+                            "Koe",
+                            0u32,
+                            "media-record",
+                            "Koe — 会議の録音を開始しました",
+                            body,
+                            Vec::<String>::new(),
+                            std::collections::HashMap::<String, zbus::zvariant::Value>::new(),
+                            5_000i32,
+                        ),
+                    )
+                    .await?;
+                Ok::<(), zbus::Error>(())
+            })
+            .await;
+        });
+    }
+
     /// Desktop notification when a meeting transcript Markdown file is saved.
     pub fn notify_meeting_saved(&self, path: &std::path::Path, segment_count: usize) {
         let connection = self.connection.clone();

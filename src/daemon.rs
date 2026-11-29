@@ -645,6 +645,7 @@ pub async fn run_daemon(mut config: config::Config, cli_no_context: bool) -> Res
                             Some(source_app.clone()),
                         ) {
                             Ok(session) => {
+                                let title = session.title.clone();
                                 meeting_session = Some(session);
                                 meeting_auto_started = true;
                                 state = AppState::MeetingRecording;
@@ -657,6 +658,9 @@ pub async fn run_daemon(mut config: config::Config, cli_no_context: bool) -> Res
                                     &indicator_tx,
                                 )
                                 .await;
+                                if let Some(ref emitter) = dbus_emitter {
+                                    emitter.notify_meeting_started(&title);
+                                }
                             }
                             Err(e) => {
                                 tracing::error!(
@@ -818,6 +822,9 @@ pub async fn run_daemon(mut config: config::Config, cli_no_context: bool) -> Res
                                     &indicator_tx,
                                 )
                                 .await;
+                                if let Some(ref emitter) = dbus_emitter {
+                                    emitter.notify_meeting_started(&title);
+                                }
                                 let _ = reply.send(ipc::IpcResponse::MeetingStarted { id, title });
                             }
                             Err(e) => {
