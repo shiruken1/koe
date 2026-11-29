@@ -296,6 +296,9 @@ engine = "whisper_local"  # "whisper_local" | "openai_api"
 [recognition.whisper_local]
 model_path = "~/.local/share/koe/models/ggml-large-v3.bin"
 language = "ja"
+# When the GPU is short on memory (e.g. a local LLM is loaded), Koe runs on the CPU.
+# Lighter model to use then. Unset: model_path runs on the CPU (slow).
+# cpu_model_path = "~/.local/share/koe/models/ggml-large-v3-turbo-q5_0.bin"
 
 [recognition.openai_api]
 api_key_env = "OPENAI_API_KEY"
