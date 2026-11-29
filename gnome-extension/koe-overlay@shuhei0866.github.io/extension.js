@@ -100,11 +100,13 @@ class MeetingIndicator {
         this._button.hide();
     }
 
-    show() {
+    show(elapsedSec = 0) {
+        const clamped = Math.max(0, Number(elapsedSec) || 0);
+        this._startedAtUs = GLib.get_monotonic_time() - Math.floor(clamped * 1_000_000);
+        this._updateLabel();
+        this._button.show();
         if (this._timerId)
             return;
-        this._startedAtUs = GLib.get_monotonic_time();
-        this._updateLabel();
         this._button.show();
         this._timerId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 1, () => {
             this._updateLabel();
@@ -357,10 +359,10 @@ export default class KoeOverlayExtension extends Extension {
         this._readCurrentState();
     }
 
-    _applyState(state) {
+    _applyState(state, elapsedSec = 0) {
         if (state === 'MeetingRecording') {
             this._overlay?.hideNow();
-            this._meetingIndicator?.show();
+            this._meetingIndicator?.show(elapsedSec);
         } else {
             this._meetingIndicator?.hide();
             this._overlay?.setState(state);
@@ -386,8 +388,31 @@ export default class KoeOverlayExtension extends Extension {
                     return;
                 }
                 // A StateChanged that arrived meanwhile is newer than this reply.
-                if (!this._sawStateSignal && state !== 'Idle')
-                    this._applyState(state);
+                if (!this._sawStateSignal && state !== 'Idle') {
+                    if (state === 'MeetingRecording')
+                        this._readMeetingElapsedAndShow();
+                    else
+                        this._applyState(state);
+                }
+            });
+    }
+
+    _readMeetingElapsedAndShow() {
+        Gio.DBus.session.call(
+            BUS_NAME, OBJECT_PATH, 'org.freedesktop.DBus.Properties', 'Get',
+            new GLib.Variant('(ss)', [INTERFACE, 'MeetingElapsedSec']),
+            new GLib.VariantType('(v)'),
+            Gio.DBusCallFlags.NONE, -1, this._cancellable,
+            (conn, result) => {
+                let elapsed = 0;
+                try {
+                    const [value] = conn.call_finish(result).deepUnpack();
+                    elapsed = Number(value.deepUnpack()) || 0;
+                } catch {
+                    // Older daemon without MeetingElapsedSec; fall back to 0.
+                }
+                if (!this._sawStateSignal)
+                    this._applyState('MeetingRecording', elapsed);
             });
     }
 
