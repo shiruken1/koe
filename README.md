@@ -6,19 +6,19 @@
 
 **日本語** | [English](README.en.md)
 
-**Ubuntu で使える、日本語のための AI 音声入力。**
+**Ubuntu で使える、日本語のための AI 音声入力・リアルタイム文字起こし。**
 
-> 🎤 ホットキーを押して話す → AI が文章に整える → 今のアプリに入力される
+> 🎤 ホットキーを押して話す → リアルタイム文字起こし → AI が文章に整える → 今のアプリに入力される
 
 ![「ラストのデーモンで、ウェイランドのポータルまわりのエラー処理を見直して…」と話すと、Claude Code に「Rustのデーモンで、Waylandのポータル周りのエラー処理を見直して、テストも足しておいて。」と入力されるデモ](assets/demo.gif)
 
-Mac や Windows には、話した内容を AI が読みやすい文章に整えてくれる音声入力ツールがいくつもあります。Ubuntu にはそれがありませんでした。Koe は、作者が Ubuntu で毎日使っている日本語の音声入力です。作った経緯や、GNOME Wayland で動かすための工夫は、Zenn の記事「[Ubuntu には「話すと文章になる」音声入力がなかったので作りました](https://zenn.dev/sal9000/articles/koe-ubuntu-voice-input)」に書きました。
+Mac や Windows には、話した内容を AI が読みやすい文章に整えてくれる音声入力ツールがいくつもあります。Ubuntu にはそれがありませんでした。Koe は、ローカルの Whisper（whisper.cpp）などによるリアルタイム文字起こしと AI の文章整形を組み合わせた、Ubuntu 向けの日本語音声入力アプリです。作者が毎日使っています。作った経緯や、GNOME Wayland で動かすための工夫は、Zenn の記事「[Ubuntuの日本語AI音声入力・リアルタイム文字起こしアプリを作った](https://zenn.dev/sal9000/articles/koe-ubuntu-voice-input)」に書きました。
 
 - **Ubuntu 26.04（GNOME Wayland）で動く** — 標準のデスクトップポータルを使い、ショートカットも文字入力も Wayland でそのまま動きます
 - **日本語が前提** — 標準の認識言語は日本語。日本語や複数行のテキストも、入力欄に崩れずに入ります
 - **AI が文章に整える** — 認識の誤りを直し、句読点を補い、技術用語を正しい表記に直します（Claude / Ollama / ChatGPT）
 - **使うほど賢くなる** — 直した用語や文脈を AI が覚え、次の認識と整形に活かします
-- **全部ローカルでも動く** — whisper.cpp + Ollama なら、音声も文字もマシンの外に出ません
+- **全部ローカルでも動く** — whisper.cpp + Ollama なら、音声も文字起こし結果もマシンの外に出ません
 
 ## 最初の一文
 
@@ -51,7 +51,7 @@ Ubuntu 26.04 / GNOME（Wayland）/ x86_64 に初めて入れる場合の手順�
 
 | 機能 | 内容 |
 |---|---|
-| 音声認識 | whisper.cpp（ローカル、Vulkan で GPU 利用）か OpenAI の文字起こし API（`gpt-transcribe`） |
+| 音声認識・文字起こし | whisper.cpp（ローカル、Vulkan で GPU 利用）か OpenAI の文字起こし API（`gpt-transcribe`） |
 | AI による整形 | Claude API、Ollama（ローカル LLM）、ChatGPT 利用枠。認識の誤りの修正、句読点、辞書に沿った表記 |
 | 学習メモリ | AI が用語や文脈を覚え、Whisper へのヒントと整形の両方に使う（Claude 使用時） |
 | 用語辞書 | TOML で「誤認識 → 正しい表記」を宣言しておける |

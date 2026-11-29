@@ -6,9 +6,9 @@
 
 [日本語](README.md) | **English**
 
-**The voice input tool Linux has been missing — AI-powered and open source.**
+**AI voice input and real-time speech-to-text transcription for Linux (Ubuntu / GNOME Wayland) — open source and local-first.**
 
-> 🎤 Press hotkey → Speak → AI formats → Text appears in your app
+> 🎤 Press hotkey → Speak → Transcribe → AI formats → Text appears in your app
 
 ![Demo: speaking Japanese with katakana tech terms ("rasuto", "weirando") types "Rust" and "Wayland" correctly into Claude Code](assets/demo.gif)
 
