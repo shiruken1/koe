@@ -254,8 +254,8 @@ pub fn spawn_channel_capture(
                     carry.extend_from_slice(&raw_buf[..n]);
                     while carry.len() >= frame_bytes {
                         samples.clear();
-                        for chunk in carry[..frame_bytes].chunks_exact(4) {
-                            let val = f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+                        for &chunk in carry[..frame_bytes].as_chunks::<4>().0 {
+                            let val = f32::from_le_bytes(chunk);
                             samples.push(if val.is_finite() { val } else { 0.0 });
                         }
                         carry.drain(..frame_bytes);
@@ -281,8 +281,8 @@ pub fn spawn_channel_capture(
         let aligned = (carry.len() / 4) * 4;
         if aligned > 0 {
             samples.clear();
-            for chunk in carry[..aligned].chunks_exact(4) {
-                let val = f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+            for &chunk in carry[..aligned].as_chunks::<4>().0 {
+                let val = f32::from_le_bytes(chunk);
                 samples.push(if val.is_finite() { val } else { 0.0 });
             }
             if let Some(utterance) = chunker.push_frame(&samples) {
