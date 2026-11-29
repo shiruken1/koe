@@ -62,6 +62,7 @@ Ubuntu 26.04 / GNOME（Wayland）/ x86_64 に初めて入れる場合の手順�
 | 履歴 | 認識結果と整形結果を保存し、設定画面から見返せる |
 | 設定画面 | GTK4 / libadwaita の設定画面（`koe settings`）とトレイアイコン |
 | 録音中の表示 | GNOME Shell 拡張で、入力先のフォーカスを奪わずに録音状態を表示 |
+| 会議の文字起こし | PipeWire で会議を検出し、通知から開始。マイク（自分）とシステム音（相手）を分けて文字起こしし、AI エージェントがそのまま読める Markdown で保存 |
 
 ## 動作環境
 
@@ -194,6 +195,24 @@ gnome-extensions enable koe-overlay@shuhei0866.github.io
 
 ```bash
 ./gnome-extension/install.sh
+```
+
+## 会議の文字起こし（エージェント向け Markdown 保存）
+
+Koe は通常の音声入力に加えて、PipeWire を使った会議の検出・2 系統文字起こし・Markdown 保存に対応しています。
+
+1. **会議の自動検出と通知確認**: Zoom / Slack / Teams / Discord / Chrome / Firefox などがマイクを一定時間（既定 8 秒）使い続けると、デスクトップ通知（`[開始]` / `[今回は無視]`）を出します。勝手に録音は始めません。
+2. **自分と相手を分離して逐次文字起こし**: `pw-record` でマイク（`自分`）とシステム音声モニター（`相手`）を別系統で受け取り、Silero VAD で発話区間を切り出して既存エンジン＋用語辞書で文字起こしします。生音声（WAV）はディスクに残しません。
+3. **エージェントへすぐ渡せる Markdown を保存**: 会議終了後（自動検出時はストリーム終了から 20 秒後、手動時は `koe meeting stop` 時）に、YAML frontmatter（`schema: koe.meeting.v1`）付きの Markdown を `~/.local/share/koe/meetings/` へ保存します（`[meeting].output_dir` で Obsidian Vault 等へ変更可能）。
+
+会議録音中は通常のホットキー音声入力を一時抑制します。手動操作やエージェント連携には `koe meeting` サブコマンドを使えます。
+
+```bash
+koe meeting start --title "週次定例"   # 手動開始（トレイメニューからも可）
+koe meeting status                     # 録音状況を確認
+koe meeting stop                       # 停止して Markdown を保存
+koe meeting list                       # 保存済みの会議一覧
+koe meeting latest --path              # 最新の Markdown パスを出力（Claude Code / Codex 連携用）
 ```
 
 ## 設定（`~/.config/koe/config.toml`）

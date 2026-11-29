@@ -80,6 +80,13 @@ impl KoeDaemon {
 }
 
 /// Emitter handle for sending D-Bus signals from the daemon.
+/// User response to the meeting detection desktop notification.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MeetingNotificationAction {
+    Start { source_app: String },
+    Dismiss { source_app: String },
+}
+
 #[derive(Clone)]
 pub struct DbusEmitter {
     connection: Connection,
@@ -162,6 +169,101 @@ impl DbusEmitter {
                 Ok::<(), zbus::Error>(())
             })
             .await;
+        });
+    }
+
+    /// Desktop notification with [開始] / [今回は無視] buttons when a meeting is detected.
+    pub fn notify_meeting_detected(
+        &self,
+        source_app: String,
+        action_tx: tokio::sync::mpsc::UnboundedSender<MeetingNotificationAction>,
+    ) {
+        let connection = self.connection.clone();
+        tokio::spawn(async move {
+            use futures_util::StreamExt;
+            let result: zbus::Result<()> = async {
+                let proxy = zbus::Proxy::new(
+                    &connection,
+                    "org.freedesktop.Notifications",
+                    "/org/freedesktop/Notifications",
+                    "org.freedesktop.Notifications",
+                )
+                .await?;
+
+                let mut invoked = proxy.receive_signal("ActionInvoked").await?;
+                let mut closed = proxy.receive_signal("NotificationClosed").await?;
+
+                let body = format!(
+                    "{} で会議を検出しました。文字起こしを開始しますか？",
+                    source_app
+                );
+                let actions = vec![
+                    "start".to_string(),
+                    "開始".to_string(),
+                    "dismiss".to_string(),
+                    "今回は無視".to_string(),
+                ];
+                let notif_id: u32 = proxy
+                    .call(
+                        "Notify",
+                        &(
+                            "Koe",
+                            0u32,
+                            "audio-input-microphone",
+                            "Koe — 会議を検出しました",
+                            body,
+                            actions,
+                            std::collections::HashMap::<String, zbus::zvariant::Value>::new(),
+                            30_000i32,
+                        ),
+                    )
+                    .await?;
+
+                let wait_res = tokio::time::timeout(std::time::Duration::from_secs(45), async {
+                    loop {
+                        tokio::select! {
+                            Some(sig) = invoked.next() => {
+                                if let Ok((id, key)) = sig.body().deserialize::<(u32, String)>() {
+                                    if id == notif_id {
+                                        if key == "start" {
+                                            let _ = action_tx.send(MeetingNotificationAction::Start {
+                                                source_app: source_app.clone(),
+                                            });
+                                        } else {
+                                            let _ = action_tx.send(MeetingNotificationAction::Dismiss {
+                                                source_app: source_app.clone(),
+                                            });
+                                        }
+                                        return;
+                                    }
+                                }
+                            }
+                            Some(sig) = closed.next() => {
+                                if let Ok((id, _reason)) = sig.body().deserialize::<(u32, u32)>() {
+                                    if id == notif_id {
+                                        let _ = action_tx.send(MeetingNotificationAction::Dismiss {
+                                            source_app: source_app.clone(),
+                                        });
+                                        return;
+                                    }
+                                }
+                            }
+                            else => return,
+                        }
+                    }
+                })
+                .await;
+
+                if wait_res.is_err() {
+                    let _ = action_tx.send(MeetingNotificationAction::Dismiss { source_app });
+                }
+                Ok(())
+            }
+            .await;
+
+            if let Err(e) = result {
+                tracing::warn!("Meeting detection notification failed: {}", e);
+            }
         });
     }
 

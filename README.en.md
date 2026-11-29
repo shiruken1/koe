@@ -71,6 +71,7 @@ The story behind koe and how it works on GNOME Wayland are written up (in Japane
 - **Live Transcript**: While recording, the overlay shows what has been recognized so far (local whisper.cpp only). Only the final text is typed
 - **Hotkeys**: Push-to-talk and toggle modes with configurable key bindings
 - **Direct Input**: Types directly into the active window, with clipboard fallback
+- **Meeting Transcription (PipeWire)**: Detects active meeting streams, prompts via desktop notification, captures mic (`自分`) and system audio (`相手`) separately, and saves agent-ready Markdown (`koe meeting latest --path`) without keeping raw WAV files
 
 ## Processing Flow
 

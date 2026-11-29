@@ -3,6 +3,7 @@ use ksni::{Handle, Tray, TrayMethods};
 
 pub struct KoeTray {
     pub current_icon: String,
+    pub is_meeting_recording: bool,
     shutdown_tx: tokio::sync::watch::Sender<bool>,
 }
 
@@ -29,7 +30,34 @@ impl Tray for KoeTray {
     }
 
     fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
+        let meeting_label = if self.is_meeting_recording {
+            "会議の文字起こしを停止".to_string()
+        } else {
+            "会議の文字起こしを開始".to_string()
+        };
+        let is_meeting = self.is_meeting_recording;
         vec![
+            StandardItem {
+                label: meeting_label,
+                activate: Box::new(move |_| {
+                    std::thread::spawn(move || {
+                        let req = if is_meeting {
+                            crate::ipc::IpcRequest::MeetingStop
+                        } else {
+                            crate::ipc::IpcRequest::MeetingStart {
+                                title: None,
+                                source_app: Some("tray".to_string()),
+                            }
+                        };
+                        if let Err(e) = crate::ipc::client::send_request(&req) {
+                            tracing::error!("Tray meeting action failed: {:#}", e);
+                        }
+                    });
+                }),
+                ..Default::default()
+            }
+            .into(),
+            ksni::MenuItem::Separator,
             StandardItem {
                 label: "Settings...".to_string(),
                 activate: Box::new(|_| {
@@ -67,9 +95,11 @@ pub fn icon_for_state(state: &str) -> &'static str {
 /// Update the tray icon to reflect the current state.
 pub async fn update_tray_icon(handle: &Handle<KoeTray>, state: &str) {
     let icon = icon_for_state(state).to_string();
+    let is_meeting = state == "MeetingRecording";
     handle
         .update(|tray| {
             tray.current_icon = icon;
+            tray.is_meeting_recording = is_meeting;
         })
         .await;
 }
@@ -80,6 +110,7 @@ pub async fn start_tray(
 ) -> Result<Handle<KoeTray>, ksni::Error> {
     let tray = KoeTray {
         current_icon: "audio-input-microphone".to_string(),
+        is_meeting_recording: false,
         shutdown_tx,
     };
     let handle = tray.spawn().await?;
@@ -114,6 +145,7 @@ mod tests {
     fn test_koe_tray_initial_icon() {
         let tray = KoeTray {
             current_icon: "audio-input-microphone".to_string(),
+            is_meeting_recording: false,
             shutdown_tx: make_shutdown_tx(),
         };
         assert_eq!(tray.icon_name(), "audio-input-microphone");
@@ -123,6 +155,7 @@ mod tests {
     fn test_koe_tray_custom_icon() {
         let tray = KoeTray {
             current_icon: "media-record".to_string(),
+            is_meeting_recording: false,
             shutdown_tx: make_shutdown_tx(),
         };
         assert_eq!(tray.icon_name(), "media-record");
@@ -132,6 +165,7 @@ mod tests {
     fn test_koe_tray_id() {
         let tray = KoeTray {
             current_icon: String::new(),
+            is_meeting_recording: false,
             shutdown_tx: make_shutdown_tx(),
         };
         assert_eq!(tray.id(), "koe");
@@ -141,6 +175,7 @@ mod tests {
     fn test_koe_tray_title() {
         let tray = KoeTray {
             current_icon: String::new(),
+            is_meeting_recording: false,
             shutdown_tx: make_shutdown_tx(),
         };
         assert_eq!(tray.title(), "koe");
@@ -150,6 +185,7 @@ mod tests {
     fn test_koe_tray_tooltip() {
         let tray = KoeTray {
             current_icon: String::new(),
+            is_meeting_recording: false,
             shutdown_tx: make_shutdown_tx(),
         };
         let tip = tray.tool_tip();
