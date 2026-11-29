@@ -46,9 +46,39 @@ impl WhisperLocalRecognizer {
             .to_str()
             .ok_or_else(|| anyhow::anyhow!("model path is not valid UTF-8"))?;
 
-        tracing::info!("Loading whisper model: {}", path.display());
+        let load_on_cpu = || -> Result<WhisperContext> {
+            let cpu_model = cpu_model_path(config).unwrap_or_else(|| path_str.to_string());
+            tracing::info!("Loading whisper model on the CPU: {}", cpu_model);
+            let mut cpu_params = WhisperContextParameters::default();
+            cpu_params.use_gpu(false);
+            WhisperContext::new_with_params(&cpu_model, cpu_params)
+                .context("failed to load whisper model on the CPU")
+        };
+
         let gpu_params = WhisperContextParameters::default();
         let (use_gpu, gpu_device) = (gpu_params.use_gpu, gpu_params.gpu_device);
+
+        // Loading the model weights onto a GPU without room for them crashes
+        // the same way, so check before loading too. The weights take about
+        // the model file size in VRAM.
+        if use_gpu {
+            let model_bytes = usize::try_from(std::fs::metadata(path)?.len()).unwrap_or(usize::MAX);
+            let needed = model_bytes.saturating_add(GPU_STATE_HEADROOM_BYTES);
+            if let Some(free) = gpu_free_bytes(gpu_device) {
+                if free < needed {
+                    tracing::warn!(
+                        "Only {} MiB of GPU memory is free (need {} MiB for {}); using the CPU instead. \
+                         Another process (for example a local LLM) is probably using the GPU.",
+                        free / (1024 * 1024),
+                        needed / (1024 * 1024),
+                        path.display(),
+                    );
+                    return Self::with_context(load_on_cpu()?, config);
+                }
+            }
+        }
+
+        tracing::info!("Loading whisper model: {}", path.display());
         let ctx = WhisperContext::new_with_params(path_str, gpu_params)
             .context("failed to load whisper model")?;
 
@@ -63,12 +93,7 @@ impl WhisperLocalRecognizer {
                         GPU_STATE_HEADROOM_BYTES / (1024 * 1024),
                     );
                     drop(ctx);
-                    let cpu_model = cpu_model_path(config).unwrap_or_else(|| path_str.to_string());
-                    tracing::info!("Loading whisper model on the CPU: {}", cpu_model);
-                    let mut cpu_params = WhisperContextParameters::default();
-                    cpu_params.use_gpu(false);
-                    WhisperContext::new_with_params(&cpu_model, cpu_params)
-                        .context("failed to load whisper model on the CPU")?
+                    load_on_cpu()?
                 }
                 Some(free) => {
                     tracing::info!(
@@ -84,6 +109,10 @@ impl WhisperLocalRecognizer {
             ctx
         };
 
+        Self::with_context(ctx, config)
+    }
+
+    fn with_context(ctx: WhisperContext, config: &WhisperLocalConfig) -> Result<Self> {
         let state = ctx.create_state().context("creating whisper state")?;
 
         Ok(Self {
