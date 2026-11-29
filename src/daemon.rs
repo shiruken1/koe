@@ -477,16 +477,17 @@ pub async fn run_daemon(mut config: config::Config, cli_no_context: bool) -> Res
     }
 
     // Start IPC server
-    let ipc_rx = ipc::server::start(shutdown_rx.clone(), config.limits.max_ipc_message_bytes)
-        .await
-        .context("starting IPC server")?;
+    let (ipc_tx, ipc_rx) =
+        ipc::server::start(shutdown_rx.clone(), config.limits.max_ipc_message_bytes)
+            .await
+            .context("starting IPC server")?;
 
     // Start hotkey listener
     let hotkey_rx = hotkey::start_hotkey_listener(config.hotkey.mode.clone(), &config.hotkey.key)
         .context("starting hotkey listener")?;
 
     // Initialize D-Bus emitter for state notifications
-    let dbus_emitter = match dbus::DbusEmitter::new().await {
+    let dbus_emitter = match dbus::DbusEmitter::new(Some(ipc_tx)).await {
         Ok(emitter) => {
             tracing::info!("D-Bus emitter ready");
             Some(emitter)

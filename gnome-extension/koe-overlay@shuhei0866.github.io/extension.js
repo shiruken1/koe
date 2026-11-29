@@ -6,7 +6,8 @@
 //    reactive, so it never takes keyboard focus from the target window.
 // 2. A persistent top-bar pill with an elapsed timer while a meeting is being
 //    recorded (MeetingRecording), so long recordings stay clearly visible
-//    without covering meeting windows.
+//    without covering meeting windows. Clicking it stops and saves the
+//    meeting (StopMeeting).
 //
 // It also tells the daemon which app has focus (WM_CLASS only, never the
 // window title), because on Wayland the daemon cannot find out itself and
@@ -70,13 +71,21 @@ function formatElapsed(totalSeconds) {
 }
 
 class MeetingIndicator {
-    constructor() {
+    // Clicking the pill calls onStop. The pill must take its own clicks:
+    // a non-reactive pill lets them reach GNOME's adjacent "stop screen
+    // sharing" button, which silently revokes Koe's keyboard permission.
+    constructor(onStop) {
         this._timerId = 0;
         this._startedAtUs = 0;
 
-        this._button = new PanelMenu.Button(0.0, 'Koe Meeting Recording', true);
-        this._button.reactive = false;
+        this._button = new PanelMenu.Button(0.0, '会議録音を停止', true);
+        this._button.reactive = true;
+        this._button.track_hover = true;
         this._button.can_focus = false;
+        this._button.add_style_class_name('koe-meeting-button');
+        this._clickGesture = new Clutter.ClickGesture();
+        this._clickGesture.connect('recognize', () => onStop());
+        this._button.add_action(this._clickGesture);
 
         const box = new St.BoxLayout({
             style_class: 'koe-meeting-pill',
@@ -307,7 +316,7 @@ class KoeOverlay {
 export default class KoeOverlayExtension extends Extension {
     enable() {
         this._overlay = new KoeOverlay();
-        this._meetingIndicator = new MeetingIndicator();
+        this._meetingIndicator = new MeetingIndicator(() => this._stopMeeting());
         this._cancellable = new Gio.Cancellable();
         this._lastSentClass = null;
         this._reportSeq = 0;
@@ -413,6 +422,23 @@ export default class KoeOverlayExtension extends Extension {
                 }
                 if (!this._sawStateSignal)
                     this._applyState('MeetingRecording', elapsed);
+            });
+    }
+
+    // The daemon saves the transcript and then reports StateChanged (which
+    // hides the pill) and a "saved" notification, so nothing to update here.
+    _stopMeeting() {
+        Gio.DBus.session.call(
+            BUS_NAME, OBJECT_PATH, INTERFACE, 'StopMeeting',
+            null, null,
+            Gio.DBusCallFlags.NO_AUTO_START, -1, this._cancellable,
+            (conn, result) => {
+                try {
+                    conn.call_finish(result);
+                } catch (e) {
+                    if (!e.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED))
+                        console.warn(`Koe: failed to stop the meeting: ${e.message}`);
+                }
             });
     }
 

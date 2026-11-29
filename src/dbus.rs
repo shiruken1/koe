@@ -3,6 +3,8 @@ use zbus::{
     Connection,
 };
 
+use crate::ipc::{IpcEnvelope, IpcRequest, IpcResponse};
+
 /// Only GNOME Shell (our bundled extension runs inside it) may report the
 /// focused app. Other session clients could otherwise pick our paste key.
 const SHELL_BUS_NAME: &str = "org.gnome.Shell";
@@ -18,6 +20,9 @@ struct KoeDaemon {
     /// WM_CLASS of the focused window as reported by the GNOME Shell
     /// extension; None until it reports, or when nothing has focus.
     focused_app: Option<String>,
+    /// Queue into the daemon event loop, shared with the IPC socket server,
+    /// so D-Bus callers go through exactly the same request handling.
+    requests: Option<std::sync::mpsc::Sender<IpcEnvelope>>,
 }
 
 /// Whether `header` comes from the current owner of `org.gnome.Shell`.
@@ -76,6 +81,45 @@ impl KoeDaemon {
         Ok(())
     }
 
+    /// Called by the GNOME Shell extension when the top-bar meeting pill is
+    /// clicked. Stops and saves the active meeting exactly like
+    /// `koe meeting stop`. Returns once the request is queued; saving can take
+    /// a while, and its result is reported by the usual desktop notification.
+    async fn stop_meeting(
+        &self,
+        #[zbus(connection)] connection: &Connection,
+        #[zbus(header)] header: Header<'_>,
+    ) -> fdo::Result<()> {
+        if !sent_by_shell(connection, &header).await {
+            return Err(fdo::Error::AccessDenied(
+                "StopMeeting is only accepted from GNOME Shell".into(),
+            ));
+        }
+        let Some(requests) = &self.requests else {
+            return Err(fdo::Error::Failed(
+                "daemon event loop is not connected".into(),
+            ));
+        };
+        let (reply, reply_rx) = tokio::sync::oneshot::channel();
+        requests
+            .send(IpcEnvelope {
+                request: IpcRequest::MeetingStop,
+                reply,
+            })
+            .map_err(|_| fdo::Error::Failed("daemon event loop is not running".into()))?;
+        tracing::info!("Meeting stop requested from the top-bar indicator");
+        tokio::spawn(async move {
+            match reply_rx.await {
+                Ok(IpcResponse::Error { message }) => {
+                    tracing::warn!("Top-bar meeting stop failed: {}", message)
+                }
+                Ok(_) => {}
+                Err(_) => tracing::warn!("Top-bar meeting stop got no reply from the daemon"),
+            }
+        });
+        Ok(())
+    }
+
     /// Emitted when the daemon state changes (Idle, Recording, Processing, Typing).
     #[zbus(signal)]
     async fn state_changed(emitter: &SignalEmitter<'_>, state: &str) -> zbus::Result<()>;
@@ -105,7 +149,9 @@ pub struct DbusEmitter {
 
 impl DbusEmitter {
     /// Connect to the session bus, claim the well-known name, and serve the interface.
-    pub async fn new() -> zbus::Result<Self> {
+    /// `requests` lets D-Bus methods such as `StopMeeting` reach the daemon
+    /// event loop; with `None` they fail instead.
+    pub async fn new(requests: Option<std::sync::mpsc::Sender<IpcEnvelope>>) -> zbus::Result<Self> {
         let connection = connection::Builder::session()?
             .name("com.github.koe.Daemon")?
             .serve_at(
@@ -114,6 +160,7 @@ impl DbusEmitter {
                     state: "Idle".to_string(),
                     meeting_started_at: None,
                     focused_app: None,
+                    requests,
                 },
             )?
             .build()
@@ -432,7 +479,7 @@ mod tests {
     #[tokio::test]
     #[ignore]
     async fn test_dbus_emitter_creation() {
-        let emitter = DbusEmitter::new().await;
+        let emitter = DbusEmitter::new(None).await;
         assert!(
             emitter.is_ok(),
             "Failed to create DbusEmitter: {:?}",
@@ -445,7 +492,9 @@ mod tests {
     #[tokio::test]
     #[ignore]
     async fn test_dbus_emit_signals() {
-        let emitter = DbusEmitter::new().await.expect("DbusEmitter::new failed");
+        let emitter = DbusEmitter::new(None)
+            .await
+            .expect("DbusEmitter::new failed");
         emitter.emit_state_changed("Recording").await;
         emitter.emit_audio_level(0.42).await;
     }
