@@ -20,11 +20,13 @@ pub fn cleanup_socket() {
 }
 
 /// Start the IPC server on a Unix Domain Socket.
-/// Returns a channel receiver for incoming requests bundled with reply channels.
+/// Returns a channel receiver for incoming requests bundled with reply channels,
+/// plus a sender so other in-process front ends (the D-Bus interface) can
+/// submit requests to the same daemon event loop.
 pub async fn start(
     mut shutdown_rx: tokio::sync::watch::Receiver<bool>,
     max_ipc_message_bytes: usize,
-) -> Result<mpsc::Receiver<IpcEnvelope>> {
+) -> Result<(mpsc::Sender<IpcEnvelope>, mpsc::Receiver<IpcEnvelope>)> {
     let sock_path = super::socket_path();
 
     // Check for already-running instance via the socket
@@ -58,6 +60,7 @@ pub async fn start(
     tracing::info!("IPC server listening on {}", sock_path.display());
 
     let (tx, rx) = mpsc::channel();
+    let request_tx = tx.clone();
 
     tokio::spawn(async move {
         loop {
@@ -88,7 +91,7 @@ pub async fn start(
         }
     });
 
-    Ok(rx)
+    Ok((request_tx, rx))
 }
 
 /// Read a single newline-terminated line into `buf`, reading at most

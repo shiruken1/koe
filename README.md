@@ -205,7 +205,7 @@ Koe は通常の音声入力に加えて、PipeWire を使った会議の検出�
 2. **自分と相手を分離して逐次文字起こし**: `pw-record` でマイク（`自分`）とシステム音声モニター（`相手`）を別系統で受け取り、Silero VAD で発話区間を切り出して既存エンジン＋用語辞書で文字起こしします。生音声（WAV）はディスクに残しません。
 3. **エージェントへすぐ渡せる Markdown を保存**: 会議終了後（自動検出時はストリーム終了から 20 秒後、手動時は `koe meeting stop` 時）に、YAML frontmatter（`schema: koe.meeting.v1`）付きの Markdown を `~/.local/share/koe/meetings/` へ保存します（`[meeting].output_dir` で Obsidian Vault 等へ変更可能）。
 
-会議録音中は通常のホットキー音声入力を一時抑制します。手動操作やエージェント連携には `koe meeting` サブコマンドを使えます。
+会議録音中は通常のホットキー音声入力を一時抑制します。録音中は GNOME のトップバーに赤い「● 会議録音中」表示が出て、これをクリックすると録音を停止して Markdown を保存します（`koe meeting stop` と同じ動作）。手動操作やエージェント連携には `koe meeting` サブコマンドを使えます。
 
 ```bash
 koe meeting start --title "週次定例"   # 手動開始（トレイメニューからも可）

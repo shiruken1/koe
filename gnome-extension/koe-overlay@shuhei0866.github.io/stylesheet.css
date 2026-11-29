@@ -36,3 +36,7 @@
   font-size: 9.5pt;
   font-weight: bold;
 }
+
+.koe-meeting-button:hover .koe-meeting-pill {
+  background-color: rgba(185, 28, 18, 0.98);
+}
