@@ -1,3 +1,4 @@
+pub mod detector;
 pub mod recorder;
 pub mod writer;
 

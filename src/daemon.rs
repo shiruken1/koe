@@ -542,6 +542,45 @@ pub async fn run_daemon(mut config: config::Config, cli_no_context: bool) -> Res
 
     let mut state = AppState::Idle;
     let mut meeting_session: Option<meeting::MeetingSession> = None;
+    let mut meeting_auto_started = false;
+    let mut meeting_detector = meeting::detector::MeetingDetector::new(
+        config.meeting.watch_apps.clone(),
+        std::process::id(),
+        config.meeting.detect_debounce_sec,
+        config.meeting.end_grace_sec,
+    );
+    let (notif_action_tx, mut notif_action_rx) =
+        tokio::sync::mpsc::unbounded_channel::<dbus::MeetingNotificationAction>();
+
+    // Background PipeWire poller feeding running input streams into MeetingDetector.
+    let (pw_poll_tx, mut pw_poll_rx) =
+        tokio::sync::mpsc::channel::<Vec<meeting::detector::DetectedStream>>(4);
+    {
+        let mut poll_shutdown_rx = shutdown_rx.clone();
+        tokio::spawn(async move {
+            let mut interval = tokio::time::interval(Duration::from_secs(3));
+            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                tokio::select! {
+                    _ = poll_shutdown_rx.changed() => {
+                        if *poll_shutdown_rx.borrow() {
+                            break;
+                        }
+                    }
+                    _ = interval.tick() => {
+                        match meeting::detector::poll_running_input_streams().await {
+                            Ok(streams) => {
+                                let _ = pw_poll_tx.try_send(streams);
+                            }
+                            Err(e) => {
+                                tracing::debug!("pw-dump poll failed: {:#}", e);
+                            }
+                        }
+                    }
+                }
+            }
+        });
+    }
     let mut last_consolidation_entry_count: usize = 0;
     let mut last_chatgpt_problem = None;
     let mut reload_pending = false;
@@ -564,6 +603,8 @@ pub async fn run_daemon(mut config: config::Config, cli_no_context: bool) -> Res
                 tracing::error!("Meeting capture exited unexpectedly: {}", reason);
                 if let Some(session) = meeting_session.take() {
                     let res = session.stop().await;
+                    meeting_auto_started = false;
+                    meeting_detector.reset();
                     state = AppState::Idle;
                     notify_state_change(
                         &state,
@@ -577,6 +618,126 @@ pub async fn run_daemon(mut config: config::Config, cli_no_context: bool) -> Res
                     let saved_path = res.as_ref().ok().map(|s| s.markdown_path.as_path());
                     if let Some(ref emitter) = dbus_emitter {
                         emitter.notify_meeting_error(&reason, saved_path);
+                    }
+                }
+            }
+        }
+
+        // Process user clicks on meeting detection desktop notifications.
+        while let Ok(action) = notif_action_rx.try_recv() {
+            match action {
+                dbus::MeetingNotificationAction::Start { source_app } => {
+                    if config.meeting.enabled
+                        && state == AppState::Idle
+                        && meeting_session.is_none()
+                    {
+                        match meeting::MeetingSession::start(
+                            &config,
+                            Arc::clone(&recognizer),
+                            vad.clone(),
+                            dictionary.clone(),
+                            None,
+                            Some(source_app.clone()),
+                        ) {
+                            Ok(session) => {
+                                meeting_session = Some(session);
+                                meeting_auto_started = true;
+                                state = AppState::MeetingRecording;
+                                notify_state_change(
+                                    &state,
+                                    &dbus_emitter,
+                                    #[cfg(feature = "gui")]
+                                    &tray_handle,
+                                    #[cfg(feature = "gui")]
+                                    &indicator_tx,
+                                )
+                                .await;
+                            }
+                            Err(e) => {
+                                tracing::error!(
+                                    "Failed to start meeting from notification: {:#}",
+                                    e
+                                );
+                                meeting_detector
+                                    .mark_dismissed(&source_app, std::time::Instant::now());
+                                if let Some(ref emitter) = dbus_emitter {
+                                    emitter.notify_meeting_error(&format!("{:#}", e), None);
+                                }
+                            }
+                        }
+                    }
+                }
+                dbus::MeetingNotificationAction::Dismiss { source_app } => {
+                    tracing::info!("Meeting notification dismissed for {}", source_app);
+                    meeting_detector.mark_dismissed(&source_app, std::time::Instant::now());
+                }
+            }
+        }
+
+        // Advance PipeWire meeting detector on latest polled stream snapshot.
+        let mut latest_streams = None;
+        while let Ok(streams) = pw_poll_rx.try_recv() {
+            latest_streams = Some(streams);
+        }
+        if let Some(streams) = latest_streams {
+            if config.meeting.enabled && config.meeting.auto_detect {
+                let is_auto_rec = state == AppState::MeetingRecording && meeting_auto_started;
+                if let Some(event) =
+                    meeting_detector.tick(&streams, std::time::Instant::now(), is_auto_rec)
+                {
+                    match event {
+                        meeting::detector::DetectorEvent::MeetingDetected { source_app } => {
+                            if state == AppState::Idle && meeting_session.is_none() {
+                                tracing::info!(
+                                    "Detected active meeting stream from {}; prompting user",
+                                    source_app
+                                );
+                                if let Some(ref emitter) = dbus_emitter {
+                                    emitter.notify_meeting_detected(
+                                        source_app,
+                                        notif_action_tx.clone(),
+                                    );
+                                }
+                            }
+                        }
+                        meeting::detector::DetectorEvent::MeetingEnded { source_app } => {
+                            if is_auto_rec {
+                                tracing::info!(
+                                    "Meeting stream ended for {}; finalizing transcript",
+                                    source_app
+                                );
+                                if let Some(session) = meeting_session.take() {
+                                    let res = session.stop().await;
+                                    meeting_auto_started = false;
+                                    state = AppState::Idle;
+                                    notify_state_change(
+                                        &state,
+                                        &dbus_emitter,
+                                        #[cfg(feature = "gui")]
+                                        &tray_handle,
+                                        #[cfg(feature = "gui")]
+                                        &indicator_tx,
+                                    )
+                                    .await;
+                                    match res {
+                                        Ok(saved) => {
+                                            if let Some(ref emitter) = dbus_emitter {
+                                                emitter.notify_meeting_saved(
+                                                    &saved.markdown_path,
+                                                    saved.segment_count,
+                                                );
+                                            }
+                                        }
+                                        Err(e) => {
+                                            tracing::error!(
+                                                "Failed to save auto-ended meeting: {:#}",
+                                                e
+                                            );
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -661,6 +822,8 @@ pub async fn run_daemon(mut config: config::Config, cli_no_context: bool) -> Res
                 ipc::IpcRequest::MeetingStop => {
                     if let Some(session) = meeting_session.take() {
                         let res = session.stop().await;
+                        meeting_auto_started = false;
+                        meeting_detector.reset();
                         state = AppState::Idle;
                         notify_state_change(
                             &state,
@@ -811,6 +974,11 @@ pub async fn run_daemon(mut config: config::Config, cli_no_context: bool) -> Res
                         tracing::info!("Whisper hint restored: {} terms", mem.terms.len());
                     }
 
+                    meeting_detector.update_config(
+                        new_config.meeting.watch_apps.clone(),
+                        new_config.meeting.detect_debounce_sec,
+                        new_config.meeting.end_grace_sec,
+                    );
                     config = new_config;
                     tracing::info!("Config reloaded successfully");
                 }
