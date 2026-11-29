@@ -1,5 +1,7 @@
 //! Consent-based GNOME Wayland input; no raw-device or compositor bypasses.
 use anyhow::{Context, Result};
+// ashpd 0.14 is built on zbus 6 while the rest of Koe still uses zbus 5.
+// Everything in this module talks to the portal, so use ashpd's zbus here.
 use ashpd::desktop::{
     clipboard::{Clipboard, RequestClipboardOptions, SetSelectionOptions},
     global_shortcuts::{BindShortcutsOptions, GlobalShortcuts, NewShortcut},
@@ -9,6 +11,7 @@ use ashpd::desktop::{
     },
     CreateSessionOptions, PersistMode, ResponseError, Session,
 };
+use ashpd::zbus;
 use futures_util::StreamExt;
 use std::{
     collections::HashMap,
@@ -90,11 +93,11 @@ fn registration_error(error: zbus::Error) -> anyhow::Error {
 /// streams, and the clipboard. Anything else is the user's choice in the
 /// dialog, so asking again would only repeat it.
 fn ensure_keyboard_only_grant(
-    devices: ashpd::enumflags2::BitFlags<DeviceType>,
+    devices: DeviceType,
     has_streams: bool,
     clipboard_enabled: bool,
 ) -> Result<()> {
-    if devices != DeviceType::Keyboard || has_streams || !clipboard_enabled {
+    if devices != DeviceType::KEYBOARD || has_streams || !clipboard_enabled {
         return Err(Permanent(
             "Portal did not grant keyboard-only input and clipboard access".into(),
         )
@@ -153,7 +156,7 @@ async fn ensure_registered(connection: &zbus::Connection) -> Result<()> {
         "org.freedesktop.host.portal.Registry",
     )
     .await?;
-    let options: HashMap<&str, zbus::zvariant::Value<'_>> = HashMap::new();
+    let options: HashMap<&str, zbus::Variant<'_>> = HashMap::new();
     registry
         .call::<_, _, ()>("Register", &(APP_ID, options))
         .await
@@ -193,7 +196,7 @@ impl PortalKeyboard {
             .select_devices(
                 &session,
                 SelectDevicesOptions::default()
-                    .set_devices(Some(DeviceType::Keyboard.into()))
+                    .set_devices(DeviceType::KEYBOARD)
                     .set_persist_mode(PersistMode::DoNot),
             )
             .await?
@@ -586,11 +589,11 @@ async fn ordered_shortcut_signals(conn: &zbus::Connection) -> Result<zbus::Messa
     let owner = portal_owner(conn).await?;
     let rule = zbus::MatchRule::builder()
         .msg_type(zbus::message::Type::Signal)
-        .sender(owner.as_str())?
-        .path("/org/freedesktop/portal/desktop")?
-        .interface("org.freedesktop.portal.GlobalShortcuts")?
-        .build();
-    Ok(zbus::MessageStream::for_match_rule(rule, conn, Some(64)).await?)
+        .sender(owner.as_str())
+        .path("/org/freedesktop/portal/desktop")
+        .interface("org.freedesktop.portal.GlobalShortcuts")
+        .build()?;
+    Ok(zbus::MessageStream::for_match_rule(rule, conn, std::num::NonZeroUsize::new(64)).await?)
 }
 
 fn shortcut_signal(message: &zbus::Message, session_id: &str) -> Result<Option<bool>> {
@@ -601,10 +604,10 @@ fn shortcut_signal(message: &zbus::Message, session_id: &str) -> Result<Option<b
         _ => return Ok(None),
     };
     let (session, shortcut, _timestamp, _options): (
-        zbus::zvariant::OwnedObjectPath,
+        zbus::OwnedObjectPath,
         String,
         u64,
-        HashMap<String, zbus::zvariant::OwnedValue>,
+        HashMap<String, zbus::OwnedVariant>,
     ) = message.body().deserialize()?;
     Ok((session.as_str() == session_id && shortcut == SHORTCUT_ID).then_some(pressed))
 }
@@ -661,7 +664,6 @@ mod tests {
 
         async fn connect(&self) -> zbus::Connection {
             zbus::connection::Builder::address(self.address.as_str())
-                .unwrap()
                 .build()
                 .await
                 .unwrap()
@@ -695,10 +697,10 @@ mod tests {
                     "org.freedesktop.portal.GlobalShortcuts",
                     member,
                     &(
-                        zbus::zvariant::OwnedObjectPath::try_from(SESSION).unwrap(),
+                        zbus::OwnedObjectPath::try_from(SESSION).unwrap(),
                         SHORTCUT_ID,
                         42u64,
-                        HashMap::<String, zbus::zvariant::OwnedValue>::new(),
+                        HashMap::<String, zbus::OwnedVariant>::new(),
                     ),
                 )
                 .await
@@ -720,12 +722,11 @@ mod tests {
             "org.freedesktop.portal.GlobalShortcuts",
             member,
         )
-        .unwrap()
         .build(&(
-            zbus::zvariant::OwnedObjectPath::try_from(session).unwrap(),
+            zbus::OwnedObjectPath::try_from(session).unwrap(),
             shortcut,
             42u64,
-            HashMap::<String, zbus::zvariant::OwnedValue>::new(),
+            HashMap::<String, zbus::OwnedVariant>::new(),
         ))
         .unwrap()
     }
@@ -855,12 +856,11 @@ mod tests {
 
     #[test]
     fn incomplete_grants_are_permanent_refusals() {
-        use ashpd::enumflags2::BitFlags;
-        let keyboard: BitFlags<DeviceType> = DeviceType::Keyboard.into();
+        let keyboard = DeviceType::KEYBOARD;
         assert!(ensure_keyboard_only_grant(keyboard, false, true).is_ok());
         for (devices, streams, clipboard) in [
-            (DeviceType::Keyboard | DeviceType::Pointer, false, true),
-            (BitFlags::empty(), false, true),
+            (DeviceType::KEYBOARD | DeviceType::POINTER, false, true),
+            (DeviceType::empty(), false, true),
             (keyboard, true, true),
             (keyboard, false, false),
         ] {
