@@ -9,7 +9,7 @@ engine = "whisper_local"  # "whisper_local" | "openai_api"
 model_path = "~/.local/share/koe/models/ggml-large-v3.bin"
 language = "ja"
 # GPU のメモリが足りず CPU で動かすときに使うモデル（未設定なら model_path を CPU で使う）
-# cpu_model_path = "~/.local/share/koe/models/ggml-medium-q5_0.bin"
+# cpu_model_path = "~/.local/share/koe/models/ggml-large-v3-turbo-q5_0.bin"
 
 [recognition.openai_api]
 api_key_env = "OPENAI_API_KEY"

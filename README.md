@@ -228,7 +228,7 @@ model_path = "~/.local/share/koe/models/ggml-large-v3.bin"
 language = "ja"
 # GPU のメモリが足りないとき（ローカル LLM と同居など）は CPU に切り替えます。
 # そのとき使う軽いモデル。未設定なら model_path を CPU で使います（遅い）
-# cpu_model_path = "~/.local/share/koe/models/ggml-medium-q5_0.bin"
+# cpu_model_path = "~/.local/share/koe/models/ggml-large-v3-turbo-q5_0.bin"
 
 [recognition.openai_api]
 api_key_env = "OPENAI_API_KEY"

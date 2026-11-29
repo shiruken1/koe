@@ -29,6 +29,11 @@ pub struct WhisperLocalRecognizer {
     language: String,
     prompt_hint: Mutex<String>,
     n_threads: i32,
+    /// Live preview re-transcribes every few hundred milliseconds while
+    /// recording. On the CPU each pass takes seconds, so the passes queue up
+    /// behind the state mutex and delay the final transcript (measured: a
+    /// 13.6 s utterance took 24 s). Only offer it on the GPU.
+    on_gpu: bool,
 }
 
 impl WhisperLocalRecognizer {
@@ -73,7 +78,7 @@ impl WhisperLocalRecognizer {
                         needed / (1024 * 1024),
                         path.display(),
                     );
-                    return Self::with_context(load_on_cpu()?, config);
+                    return Self::with_context(load_on_cpu()?, false, config);
                 }
             }
         }
@@ -82,7 +87,7 @@ impl WhisperLocalRecognizer {
         let ctx = WhisperContext::new_with_params(path_str, gpu_params)
             .context("failed to load whisper model")?;
 
-        let ctx = if use_gpu {
+        let (ctx, on_gpu) = if use_gpu {
             match gpu_free_bytes(gpu_device) {
                 Some(free) if free < GPU_STATE_HEADROOM_BYTES => {
                     tracing::warn!(
@@ -93,26 +98,30 @@ impl WhisperLocalRecognizer {
                         GPU_STATE_HEADROOM_BYTES / (1024 * 1024),
                     );
                     drop(ctx);
-                    load_on_cpu()?
+                    (load_on_cpu()?, false)
                 }
                 Some(free) => {
                     tracing::info!(
                         "GPU memory free after loading the model: {} MiB",
                         free / (1024 * 1024)
                     );
-                    ctx
+                    (ctx, true)
                 }
                 // No GPU backend (CPU-only build or no device): whisper uses the CPU.
-                None => ctx,
+                None => (ctx, false),
             }
         } else {
-            ctx
+            (ctx, false)
         };
 
-        Self::with_context(ctx, config)
+        Self::with_context(ctx, on_gpu, config)
     }
 
-    fn with_context(ctx: WhisperContext, config: &WhisperLocalConfig) -> Result<Self> {
+    fn with_context(
+        ctx: WhisperContext,
+        on_gpu: bool,
+        config: &WhisperLocalConfig,
+    ) -> Result<Self> {
         let state = ctx.create_state().context("creating whisper state")?;
 
         Ok(Self {
@@ -120,6 +129,7 @@ impl WhisperLocalRecognizer {
             language: config.language.clone(),
             prompt_hint: Mutex::new(String::new()),
             n_threads: physical_cores(),
+            on_gpu,
         })
     }
 }
@@ -217,7 +227,7 @@ impl SpeechRecognizer for WhisperLocalRecognizer {
     }
 
     fn supports_live(&self) -> bool {
-        true
+        self.on_gpu
     }
 
     async fn transcribe(&self, audio: &AudioData) -> Result<String> {
