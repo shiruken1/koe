@@ -78,6 +78,7 @@ impl Widgets {
                 whisper_local: Some(WhisperLocalConfig {
                     model_path: self.whisper_model_path.text().to_string(),
                     language: self.whisper_lang.text().to_string(),
+                    cpu_model_path: None,
                 }),
                 openai_api: Some(OpenAiApiConfig {
                     api_key_env: self.openai_key_env.text().to_string(),
@@ -234,6 +235,13 @@ fn preserve_unexposed_config(mut config: Config, existing: Config) -> Config {
     ) {
         new.model = old.model;
     }
+    // The CPU fallback model is not exposed in the UI either.
+    if let (Some(new), Some(old)) = (
+        config.recognition.whisper_local.as_mut(),
+        existing.recognition.whisper_local.as_ref(),
+    ) {
+        new.cpu_model_path = old.cpu_model_path.clone();
+    }
     config.vad = existing.vad;
     config.live = existing.live;
     config.meeting = existing.meeting;
@@ -255,6 +263,7 @@ fn default_config() -> Config {
             whisper_local: Some(WhisperLocalConfig {
                 model_path: "~/.local/share/koe/models/ggml-large-v3.bin".to_string(),
                 language: "ja".to_string(),
+                cpu_model_path: None,
             }),
             openai_api: Some(OpenAiApiConfig {
                 api_key_env: "OPENAI_API_KEY".to_string(),
@@ -407,6 +416,7 @@ fn build_recognition_page(
         .unwrap_or(WhisperLocalConfig {
             model_path: "~/.local/share/koe/models/ggml-large-v3.bin".to_string(),
             language: "ja".to_string(),
+            cpu_model_path: None,
         });
 
     let model_path_row = libadwaita::EntryRow::builder()
@@ -1016,6 +1026,28 @@ mod base_url_save_tests {
         assert_eq!(merged.dictionaries.paths, ["custom-terms.toml"]);
         assert!(!merged.history.enabled);
         assert!(!merged.feedback.sound_enabled);
+    }
+
+    #[test]
+    fn saving_keeps_cpu_fallback_model() {
+        let edited = default_config();
+        let mut existing = default_config();
+        existing
+            .recognition
+            .whisper_local
+            .as_mut()
+            .unwrap()
+            .cpu_model_path = Some("~/models/ggml-medium-q5_0.bin".into());
+        let merged = preserve_unexposed_config(edited, existing);
+        assert_eq!(
+            merged
+                .recognition
+                .whisper_local
+                .unwrap()
+                .cpu_model_path
+                .as_deref(),
+            Some("~/models/ggml-medium-q5_0.bin")
+        );
     }
 
     #[test]

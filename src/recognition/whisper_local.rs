@@ -28,6 +28,7 @@ pub struct WhisperLocalRecognizer {
     state: Arc<Mutex<WhisperState>>,
     language: String,
     prompt_hint: Mutex<String>,
+    n_threads: i32,
 }
 
 impl WhisperLocalRecognizer {
@@ -62,9 +63,11 @@ impl WhisperLocalRecognizer {
                         GPU_STATE_HEADROOM_BYTES / (1024 * 1024),
                     );
                     drop(ctx);
+                    let cpu_model = cpu_model_path(config).unwrap_or_else(|| path_str.to_string());
+                    tracing::info!("Loading whisper model on the CPU: {}", cpu_model);
                     let mut cpu_params = WhisperContextParameters::default();
                     cpu_params.use_gpu(false);
-                    WhisperContext::new_with_params(path_str, cpu_params)
+                    WhisperContext::new_with_params(&cpu_model, cpu_params)
                         .context("failed to load whisper model on the CPU")?
                 }
                 Some(free) => {
@@ -87,8 +90,59 @@ impl WhisperLocalRecognizer {
             state: Arc::new(Mutex::new(state)),
             language: config.language.clone(),
             prompt_hint: Mutex::new(String::new()),
+            n_threads: physical_cores(),
         })
     }
+}
+
+/// The configured CPU fallback model, if it is set and exists.
+fn cpu_model_path(config: &WhisperLocalConfig) -> Option<String> {
+    let raw = config.cpu_model_path.as_deref()?.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let expanded = shellexpand::tilde(raw).into_owned();
+    if std::path::Path::new(&expanded).exists() {
+        Some(expanded)
+    } else {
+        tracing::warn!(
+            "CPU fallback model not found: {}; using model_path on the CPU",
+            expanded
+        );
+        None
+    }
+}
+
+/// Number of physical CPU cores. Whisper runs fastest with one thread per
+/// physical core; SMT siblings slow it down (measured on a Ryzen 7 9700X:
+/// 8 threads 1.2 s, 16 threads 1.9 s, whisper-rs default 4 threads 1.9 s).
+fn physical_cores() -> i32 {
+    let logical = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4);
+    let physical = std::fs::read_to_string("/proc/cpuinfo")
+        .ok()
+        .map(|info| count_physical_cores(&info))
+        .filter(|&n| n > 0)
+        .unwrap_or(logical);
+    i32::try_from(physical.min(logical)).unwrap_or(4)
+}
+
+/// Count distinct (physical id, core id) pairs in /proc/cpuinfo.
+fn count_physical_cores(cpuinfo: &str) -> usize {
+    let mut cores = std::collections::HashSet::new();
+    for block in cpuinfo.split("\n\n") {
+        let field = |name: &str| {
+            block.lines().find_map(|line| {
+                let (key, value) = line.split_once(':')?;
+                (key.trim() == name).then(|| value.trim().to_string())
+            })
+        };
+        if let Some(core) = field("core id") {
+            cores.insert((field("physical id").unwrap_or_default(), core));
+        }
+    }
+    cores.len()
 }
 
 /// Free memory of the GPU whisper.cpp picks for `gpu_device`, using the same
@@ -155,6 +209,7 @@ impl SpeechRecognizer for WhisperLocalRecognizer {
         // The blocking task holds its own reference, so the state stays
         // alive even if this recognizer is dropped (config reload, shutdown).
         let state = Arc::clone(&self.state);
+        let n_threads = self.n_threads;
         let result = tokio::task::spawn_blocking(move || -> Result<String> {
             let mut state = state
                 .lock()
@@ -162,6 +217,7 @@ impl SpeechRecognizer for WhisperLocalRecognizer {
             let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
 
             params.set_language(Some(&language));
+            params.set_n_threads(n_threads);
             params.set_print_special(false);
             params.set_print_progress(false);
             params.set_print_realtime(false);
@@ -204,6 +260,36 @@ impl SpeechRecognizer for WhisperLocalRecognizer {
 mod tests {
     use super::*;
 
+    #[test]
+    fn counts_physical_cores_not_smt_siblings() {
+        // Two logical CPUs share core 0, one more is core 1.
+        let info = "processor\t: 0\nphysical id\t: 0\ncore id\t: 0\n\n\
+                    processor\t: 1\nphysical id\t: 0\ncore id\t: 1\n\n\
+                    processor\t: 2\nphysical id\t: 0\ncore id\t: 0\n";
+        assert_eq!(count_physical_cores(info), 2);
+        assert_eq!(count_physical_cores("processor\t: 0\n"), 0);
+    }
+
+    #[test]
+    fn missing_or_empty_cpu_model_falls_back_to_model_path() {
+        let mut config = WhisperLocalConfig {
+            model_path: "/models/large.bin".into(),
+            language: "ja".into(),
+            cpu_model_path: None,
+        };
+        assert_eq!(cpu_model_path(&config), None);
+        config.cpu_model_path = Some("  ".into());
+        assert_eq!(cpu_model_path(&config), None);
+        config.cpu_model_path = Some("/nonexistent/koe-test-model.bin".into());
+        assert_eq!(cpu_model_path(&config), None);
+        let existing = std::env::current_exe().unwrap();
+        config.cpu_model_path = Some(existing.to_string_lossy().into_owned());
+        assert_eq!(
+            cpu_model_path(&config),
+            Some(existing.to_string_lossy().into_owned())
+        );
+    }
+
     /// Runs against a real model:
     /// `KOE_WHISPER_TEST_MODEL=~/.local/share/koe/models/ggml-large-v3.bin
     ///  cargo test --release reused_state -- --ignored --nocapture`
@@ -218,6 +304,7 @@ mod tests {
             WhisperLocalRecognizer::new(&WhisperLocalConfig {
                 model_path,
                 language: "ja".into(),
+                cpu_model_path: None,
             })
             .unwrap(),
         );

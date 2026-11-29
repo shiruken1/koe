@@ -201,6 +201,11 @@ pub struct WhisperLocalConfig {
     pub model_path: String,
     #[serde(default = "default_language")]
     pub language: String,
+    /// Model used when too little GPU memory is free and Koe runs Whisper on
+    /// the CPU. A smaller model keeps CPU dictation responsive. When unset,
+    /// `model_path` is used on the CPU as well.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu_model_path: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Serialize, Clone)]
@@ -728,6 +733,7 @@ mod tests {
                 whisper_local: Some(WhisperLocalConfig {
                     model_path: "/tmp/model.bin".to_string(),
                     language: "ja".to_string(),
+                    cpu_model_path: None,
                 }),
                 openai_api: None,
             },

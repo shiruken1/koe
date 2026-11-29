@@ -587,6 +587,7 @@ async fn isolated_keyring_and_transcript_pipeline() {
         let recognizer = WhisperLocalRecognizer::new(&crate::config::WhisperLocalConfig {
             model_path,
             language: "ja".into(),
+            cpu_model_path: None,
         })
         .unwrap();
         let mut wav = hound::WavReader::open(wav_path).unwrap();
