@@ -1,9 +1,12 @@
 // Koe Recording Overlay
 //
-// Listens to the koe daemon's D-Bus signals (com.github.koe.Daemon) and shows
-// a small overlay at the top of the screen while recording / processing /
-// typing. The overlay lives in the Shell's own UI layer and is not reactive,
-// so it never takes keyboard focus from the window koe types into.
+// Listens to the koe daemon's D-Bus signals (com.github.koe.Daemon) and shows:
+// 1. A small overlay at the top of the screen while dictating (Recording /
+//    Processing / Typing). It lives in the Shell's own UI layer and is not
+//    reactive, so it never takes keyboard focus from the target window.
+// 2. A persistent top-bar pill with an elapsed timer while a meeting is being
+//    recorded (MeetingRecording), so long recordings stay clearly visible
+//    without covering meeting windows.
 //
 // It also tells the daemon which app has focus (WM_CLASS only, never the
 // window title), because on Wayland the daemon cannot find out itself and
@@ -17,6 +20,7 @@ import Pango from 'gi://Pango';
 import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
 const BUS_NAME = 'com.github.koe.Daemon';
@@ -52,6 +56,82 @@ function dotRadius(index, phase, level) {
 function dotColor(index) {
     const hue = 0.5 + index * 0.05;
     return [0.2, 0.6 + hue * 0.3, 1.0];
+}
+
+function formatElapsed(totalSeconds) {
+    const secs = Math.max(0, Math.floor(totalSeconds));
+    const hours = Math.floor(secs / 3600);
+    const mins = Math.floor((secs % 3600) / 60);
+    const rem = secs % 60;
+    const pad = n => String(n).padStart(2, '0');
+    if (hours > 0)
+        return `${pad(hours)}:${pad(mins)}:${pad(rem)}`;
+    return `${pad(mins)}:${pad(rem)}`;
+}
+
+class MeetingIndicator {
+    constructor() {
+        this._timerId = 0;
+        this._startedAtUs = 0;
+
+        this._button = new PanelMenu.Button(0.0, 'Koe Meeting Recording', true);
+        this._button.reactive = false;
+        this._button.can_focus = false;
+
+        const box = new St.BoxLayout({
+            style_class: 'koe-meeting-pill',
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        this._dot = new St.Label({
+            text: '●',
+            style_class: 'koe-meeting-dot',
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        this._label = new St.Label({
+            text: '会議録音中 00:00',
+            style_class: 'koe-meeting-label',
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        box.add_child(this._dot);
+        box.add_child(this._label);
+        this._button.add_child(box);
+
+        Main.panel.addToStatusArea('koe-meeting-indicator', this._button, 0, 'right');
+        this._button.hide();
+    }
+
+    show(elapsedSec = 0) {
+        const clamped = Math.max(0, Number(elapsedSec) || 0);
+        this._startedAtUs = GLib.get_monotonic_time() - Math.floor(clamped * 1_000_000);
+        this._updateLabel();
+        this._button.show();
+        if (this._timerId)
+            return;
+        this._button.show();
+        this._timerId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 1, () => {
+            this._updateLabel();
+            return GLib.SOURCE_CONTINUE;
+        });
+    }
+
+    hide() {
+        if (this._timerId) {
+            GLib.source_remove(this._timerId);
+            this._timerId = 0;
+        }
+        this._button?.hide();
+    }
+
+    _updateLabel() {
+        const elapsedSec = (GLib.get_monotonic_time() - this._startedAtUs) / 1_000_000;
+        this._label.text = `会議録音中 ${formatElapsed(elapsedSec)}`;
+    }
+
+    destroy() {
+        this.hide();
+        this._button?.destroy();
+        this._button = null;
+    }
 }
 
 class KoeOverlay {
@@ -227,6 +307,7 @@ class KoeOverlay {
 export default class KoeOverlayExtension extends Extension {
     enable() {
         this._overlay = new KoeOverlay();
+        this._meetingIndicator = new MeetingIndicator();
         this._cancellable = new Gio.Cancellable();
         this._lastSentClass = null;
         this._reportSeq = 0;
@@ -242,7 +323,7 @@ export default class KoeOverlayExtension extends Extension {
                 if (signal === 'StateChanged') {
                     const [state] = params.deepUnpack();
                     this._sawStateSignal = true;
-                    this._overlay.setState(state);
+                    this._applyState(state);
                 } else if (signal === 'AudioLevel') {
                     const [level] = params.deepUnpack();
                     this._overlay.setLevel(level);
@@ -253,16 +334,20 @@ export default class KoeOverlayExtension extends Extension {
             });
 
         // When the daemon (re)starts, tell it the current focus again.
-        // Hide the overlay if the daemon exits mid-recording.
+        // Hide the overlay and meeting indicator if the daemon exits mid-recording.
         this._watchId = Gio.bus_watch_name(
             Gio.BusType.SESSION, BUS_NAME, Gio.BusNameWatcherFlags.NONE,
             () => {
                 this._lastSentClass = null;
+                this._retryCount = 0;
                 this._sendFocusedApp();
+                this._sawStateSignal = false;
+                this._readCurrentState();
             },
             () => {
                 this._lastSentClass = null;
                 this._overlay?.hideNow();
+                this._meetingIndicator?.hide();
             });
 
         this._focusId = global.display.connect('notify::focus-window',
@@ -272,6 +357,16 @@ export default class KoeOverlayExtension extends Extension {
             });
 
         this._readCurrentState();
+    }
+
+    _applyState(state, elapsedSec = 0) {
+        if (state === 'MeetingRecording') {
+            this._overlay?.hideNow();
+            this._meetingIndicator?.show(elapsedSec);
+        } else {
+            this._meetingIndicator?.hide();
+            this._overlay?.setState(state);
+        }
     }
 
     // Signals only report changes, so if the extension is enabled (or the
@@ -293,8 +388,31 @@ export default class KoeOverlayExtension extends Extension {
                     return;
                 }
                 // A StateChanged that arrived meanwhile is newer than this reply.
-                if (this._overlay && !this._sawStateSignal && state !== 'Idle')
-                    this._overlay.setState(state);
+                if (!this._sawStateSignal && state !== 'Idle') {
+                    if (state === 'MeetingRecording')
+                        this._readMeetingElapsedAndShow();
+                    else
+                        this._applyState(state);
+                }
+            });
+    }
+
+    _readMeetingElapsedAndShow() {
+        Gio.DBus.session.call(
+            BUS_NAME, OBJECT_PATH, 'org.freedesktop.DBus.Properties', 'Get',
+            new GLib.Variant('(ss)', [INTERFACE, 'MeetingElapsedSec']),
+            new GLib.VariantType('(v)'),
+            Gio.DBusCallFlags.NONE, -1, this._cancellable,
+            (conn, result) => {
+                let elapsed = 0;
+                try {
+                    const [value] = conn.call_finish(result).deepUnpack();
+                    elapsed = Number(value.deepUnpack()) || 0;
+                } catch {
+                    // Older daemon without MeetingElapsedSec; fall back to 0.
+                }
+                if (!this._sawStateSignal)
+                    this._applyState('MeetingRecording', elapsed);
             });
     }
 
@@ -381,6 +499,8 @@ export default class KoeOverlayExtension extends Extension {
             Gio.bus_unwatch_name(this._watchId);
             this._watchId = 0;
         }
+        this._meetingIndicator?.destroy();
+        this._meetingIndicator = null;
         this._overlay?.destroy();
         this._overlay = null;
     }

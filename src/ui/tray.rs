@@ -21,11 +21,20 @@ impl Tray for KoeTray {
     }
 
     fn tool_tip(&self) -> ksni::ToolTip {
-        ksni::ToolTip {
-            title: "koe - Voice Input".to_string(),
-            description: String::new(),
-            icon_name: String::new(),
-            icon_pixmap: Vec::new(),
+        if self.is_meeting_recording {
+            ksni::ToolTip {
+                title: "koe - 会議録音中".to_string(),
+                description: "通常の音声入力は一時停止しています".to_string(),
+                icon_name: "media-record".to_string(),
+                icon_pixmap: Vec::new(),
+            }
+        } else {
+            ksni::ToolTip {
+                title: "koe - Voice Input".to_string(),
+                description: String::new(),
+                icon_name: String::new(),
+                icon_pixmap: Vec::new(),
+            }
         }
     }
 
@@ -190,5 +199,19 @@ mod tests {
         };
         let tip = tray.tool_tip();
         assert_eq!(tip.title, "koe - Voice Input");
+    }
+
+    #[test]
+    fn test_koe_tray_meeting_recording_tooltip() {
+        let (tx, _rx) = tokio::sync::watch::channel(false);
+        let tray = KoeTray {
+            current_icon: icon_for_state("MeetingRecording").to_string(),
+            is_meeting_recording: true,
+            shutdown_tx: tx,
+        };
+        assert_eq!(tray.icon_name(), "media-record");
+        let tt = tray.tool_tip();
+        assert!(tt.title.contains("会議録音中"));
+        assert!(!tt.description.is_empty());
     }
 }

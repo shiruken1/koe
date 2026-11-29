@@ -42,6 +42,7 @@ pub fn label_for_state(state: &str) -> &'static str {
         "Recording" => "Recording...",
         "Processing" => "Processing...",
         "Typing" => "Typing...",
+        "MeetingRecording" => "Meeting recording...",
         "Idle" => "Done",
         _ => "",
     }
@@ -259,6 +260,7 @@ mod tests {
         assert_eq!(label_for_state("Recording"), "Recording...");
         assert_eq!(label_for_state("Processing"), "Processing...");
         assert_eq!(label_for_state("Typing"), "Typing...");
+        assert_eq!(label_for_state("MeetingRecording"), "Meeting recording...");
         assert_eq!(label_for_state("Idle"), "Done");
         assert_eq!(label_for_state("unknown"), "");
     }

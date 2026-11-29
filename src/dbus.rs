@@ -13,6 +13,8 @@ const SHELL_BUS_NAME: &str = "org.gnome.Shell";
 /// with object path `/com/github/koe/Daemon`.
 struct KoeDaemon {
     state: String,
+    /// Monotonic start instant of the active meeting recording, if any.
+    meeting_started_at: Option<std::time::Instant>,
     /// WM_CLASS of the focused window as reported by the GNOME Shell
     /// extension; None until it reports, or when nothing has focus.
     focused_app: Option<String>,
@@ -44,6 +46,15 @@ impl KoeDaemon {
     #[zbus(property(emits_changed_signal = "false"))]
     async fn state(&self) -> String {
         self.state.clone()
+    }
+
+    /// Elapsed seconds of the active meeting recording (0 when idle), so an
+    /// extension attaching mid-meeting can restore the true elapsed timer.
+    #[zbus(property(emits_changed_signal = "false"))]
+    async fn meeting_elapsed_sec(&self) -> u64 {
+        self.meeting_started_at
+            .map(|t| t.elapsed().as_secs())
+            .unwrap_or(0)
     }
 
     /// Called by the GNOME Shell extension whenever focus moves, so the
@@ -101,6 +112,7 @@ impl DbusEmitter {
                 "/com/github/koe/Daemon",
                 KoeDaemon {
                     state: "Idle".to_string(),
+                    meeting_started_at: None,
                     focused_app: None,
                 },
             )?
@@ -116,7 +128,17 @@ impl DbusEmitter {
             .interface::<_, KoeDaemon>("/com/github/koe/Daemon")
             .await
         {
-            iface_ref.get_mut().await.state = state.to_string();
+            {
+                let mut daemon = iface_ref.get_mut().await;
+                daemon.state = state.to_string();
+                if state == "MeetingRecording" {
+                    if daemon.meeting_started_at.is_none() {
+                        daemon.meeting_started_at = Some(std::time::Instant::now());
+                    }
+                } else {
+                    daemon.meeting_started_at = None;
+                }
+            }
             let ctxt = iface_ref.signal_emitter();
             let _ = KoeDaemon::state_changed(ctxt, state).await;
         }
@@ -264,6 +286,40 @@ impl DbusEmitter {
             if let Err(e) = result {
                 tracing::warn!("Meeting detection notification failed: {}", e);
             }
+        });
+    }
+
+    /// Desktop notification when a meeting recording starts.
+    pub fn notify_meeting_started(&self, title: &str) {
+        let connection = self.connection.clone();
+        let body = format!("{}（録音中は通常の音声入力を停止します）", title);
+        tokio::spawn(async move {
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+                let proxy = zbus::Proxy::new(
+                    &connection,
+                    "org.freedesktop.Notifications",
+                    "/org/freedesktop/Notifications",
+                    "org.freedesktop.Notifications",
+                )
+                .await?;
+                let _: u32 = proxy
+                    .call(
+                        "Notify",
+                        &(
+                            "Koe",
+                            0u32,
+                            "media-record",
+                            "Koe — 会議の録音を開始しました",
+                            body,
+                            Vec::<String>::new(),
+                            std::collections::HashMap::<String, zbus::zvariant::Value>::new(),
+                            5_000i32,
+                        ),
+                    )
+                    .await?;
+                Ok::<(), zbus::Error>(())
+            })
+            .await;
         });
     }
 
