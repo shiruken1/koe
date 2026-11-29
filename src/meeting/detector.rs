@@ -175,12 +175,25 @@ impl MeetingDetector {
         self.last_seen_tracked = None;
     }
 
+    /// Whether the detector is still actively tracking `source_app` (i.e. it has
+    /// not yet timed out past `end_grace`).
+    pub fn is_tracking(&self, source_app: &str) -> bool {
+        self.tracked_app
+            .as_deref()
+            .is_some_and(|t| t.eq_ignore_ascii_case(source_app))
+    }
+
     /// Advance the detector with the latest `pw-dump` input streams snapshot.
+    ///
+    /// When `can_notify` is `false` (for example while ordinary dictation is
+    /// busy), candidate tracking continues but `MeetingDetected` is deferred
+    /// without committing `tracked_app` until the daemon becomes idle.
     pub fn tick(
         &mut self,
         streams: &[DetectedStream],
         now: Instant,
         is_recording_auto_meeting: bool,
+        can_notify: bool,
     ) -> Option<DetectorEvent> {
         let matched: Vec<String> = streams
             .iter()
@@ -223,7 +236,7 @@ impl MeetingDetector {
 
         match &self.candidate {
             Some((cand_app, since)) if cand_app.eq_ignore_ascii_case(&first_match) => {
-                if now.saturating_duration_since(*since) >= self.debounce {
+                if can_notify && now.saturating_duration_since(*since) >= self.debounce {
                     let app = cand_app.clone();
                     self.candidate = None;
                     self.tracked_app = Some(app.clone());
@@ -359,25 +372,34 @@ mod tests {
         let t0 = Instant::now();
 
         // First sighting starts debounce
-        assert_eq!(det.tick(&streams, t0, false), None);
+        assert_eq!(det.tick(&streams, t0, false, true), None);
         // 5s < 8s -> still waiting
-        assert_eq!(det.tick(&streams, t0 + Duration::from_secs(5), false), None);
+        assert_eq!(
+            det.tick(&streams, t0 + Duration::from_secs(5), false, true),
+            None
+        );
         // 8s -> detected!
         assert_eq!(
-            det.tick(&streams, t0 + Duration::from_secs(8), false),
+            det.tick(&streams, t0 + Duration::from_secs(8), false, true),
             Some(DetectorEvent::MeetingDetected {
                 source_app: "chrome".to_string()
             })
         );
         // Subsequent ticks while still streaming -> no duplicate notification
-        assert_eq!(det.tick(&streams, t0 + Duration::from_secs(12), true), None);
+        assert_eq!(
+            det.tick(&streams, t0 + Duration::from_secs(12), true, false),
+            None
+        );
 
         // Stream disappears at t0 + 15s (last seen was t0 + 12s)
         // 19s after last_seen -> still within 20s grace
-        assert_eq!(det.tick(&[], t0 + Duration::from_secs(31), true), None);
+        assert_eq!(
+            det.tick(&[], t0 + Duration::from_secs(31), true, false),
+            None
+        );
         // 20s after last_seen -> MeetingEnded!
         assert_eq!(
-            det.tick(&[], t0 + Duration::from_secs(32), true),
+            det.tick(&[], t0 + Duration::from_secs(32), true, false),
             Some(DetectorEvent::MeetingEnded {
                 source_app: "chrome".to_string()
             })
@@ -390,9 +412,9 @@ mod tests {
         let mut det = MeetingDetector::new(vec!["chrome".to_string()], 777, 8, 20);
         let t0 = Instant::now();
 
-        assert_eq!(det.tick(&streams, t0, false), None);
+        assert_eq!(det.tick(&streams, t0, false, true), None);
         assert_eq!(
-            det.tick(&streams, t0 + Duration::from_secs(8), false),
+            det.tick(&streams, t0 + Duration::from_secs(8), false, true),
             Some(DetectorEvent::MeetingDetected {
                 source_app: "chrome".to_string()
             })
@@ -401,23 +423,70 @@ mod tests {
         det.mark_dismissed("chrome", t0 + Duration::from_secs(9));
         // Still streaming -> never re-notifies
         assert_eq!(
-            det.tick(&streams, t0 + Duration::from_secs(60), false),
+            det.tick(&streams, t0 + Duration::from_secs(60), false, true),
             None
         );
 
         // Stream disappears for 20s -> suppression clears without emitting MeetingEnded
-        assert_eq!(det.tick(&[], t0 + Duration::from_secs(80), false), None);
+        assert_eq!(
+            det.tick(&[], t0 + Duration::from_secs(80), false, true),
+            None
+        );
 
         // New meeting starts later -> detects cleanly after debounce
         assert_eq!(
-            det.tick(&streams, t0 + Duration::from_secs(90), false),
+            det.tick(&streams, t0 + Duration::from_secs(90), false, true),
             None
         );
         assert_eq!(
-            det.tick(&streams, t0 + Duration::from_secs(98), false),
+            det.tick(&streams, t0 + Duration::from_secs(98), false, true),
             Some(DetectorEvent::MeetingDetected {
                 source_app: "chrome".to_string()
             })
         );
+    }
+
+    #[test]
+    fn busy_daemon_defers_detection_until_idle() {
+        let streams = parse_running_input_streams(sample_pw_dump()).unwrap();
+        let mut det = MeetingDetector::new(vec!["chrome".to_string()], 777, 8, 20);
+        let t0 = Instant::now();
+
+        assert_eq!(det.tick(&streams, t0, false, false), None);
+        // Debounce elapsed while daemon is busy -> deferred, tracked_app not committed
+        assert_eq!(
+            det.tick(&streams, t0 + Duration::from_secs(10), false, false),
+            None
+        );
+        assert!(!det.is_tracking("chrome"));
+
+        // Daemon returns to idle -> next tick emits immediately
+        assert_eq!(
+            det.tick(&streams, t0 + Duration::from_secs(11), false, true),
+            Some(DetectorEvent::MeetingDetected {
+                source_app: "chrome".to_string()
+            })
+        );
+        assert!(det.is_tracking("chrome"));
+    }
+
+    #[test]
+    fn stale_tracking_clears_after_end_grace() {
+        let streams = parse_running_input_streams(sample_pw_dump()).unwrap();
+        let mut det = MeetingDetector::new(vec!["chrome".to_string()], 777, 8, 20);
+        let t0 = Instant::now();
+
+        assert_eq!(det.tick(&streams, t0, false, true), None);
+        assert!(det
+            .tick(&streams, t0 + Duration::from_secs(8), false, true)
+            .is_some());
+        assert!(det.is_tracking("chrome"));
+
+        // Stream disappears and end_grace elapses before user clicks Start
+        assert_eq!(
+            det.tick(&[], t0 + Duration::from_secs(28), false, true),
+            None
+        );
+        assert!(!det.is_tracking("chrome"));
     }
 }

@@ -627,7 +627,12 @@ pub async fn run_daemon(mut config: config::Config, cli_no_context: bool) -> Res
         while let Ok(action) = notif_action_rx.try_recv() {
             match action {
                 dbus::MeetingNotificationAction::Start { source_app } => {
-                    if config.meeting.enabled
+                    if !meeting_detector.is_tracking(&source_app) {
+                        tracing::info!(
+                            "Ignoring stale meeting Start notification for {} (stream already ended)",
+                            source_app
+                        );
+                    } else if config.meeting.enabled
                         && state == AppState::Idle
                         && meeting_session.is_none()
                     {
@@ -682,9 +687,14 @@ pub async fn run_daemon(mut config: config::Config, cli_no_context: bool) -> Res
         if let Some(streams) = latest_streams {
             if config.meeting.enabled && config.meeting.auto_detect {
                 let is_auto_rec = state == AppState::MeetingRecording && meeting_auto_started;
-                if let Some(event) =
-                    meeting_detector.tick(&streams, std::time::Instant::now(), is_auto_rec)
-                {
+                let can_notify =
+                    state == AppState::Idle && meeting_session.is_none() && dbus_emitter.is_some();
+                if let Some(event) = meeting_detector.tick(
+                    &streams,
+                    std::time::Instant::now(),
+                    is_auto_rec,
+                    can_notify,
+                ) {
                     match event {
                         meeting::detector::DetectorEvent::MeetingDetected { source_app } => {
                             if state == AppState::Idle && meeting_session.is_none() {
