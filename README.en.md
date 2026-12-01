@@ -73,6 +73,23 @@ The story behind koe and how it works on GNOME Wayland are written up (in Japane
 - **Direct Input**: Types directly into the active window, with clipboard fallback
 - **Meeting Transcription (PipeWire)**: Detects active meeting streams, prompts via desktop notification, captures mic (`自分`) and system audio (`相手`) separately, and saves agent-ready Markdown (`koe meeting latest --path`) without keeping raw WAV files
 
+## Meeting Transcription (Agent-Ready Markdown)
+
+![Demo: Koe detects a meeting via PipeWire, prompts with a desktop notification, shows a clickable top-bar recording pill, and saves a Markdown transcript that Claude Code summarizes immediately](assets/meeting-demo.gif)
+
+1. **Auto-detect with explicit opt-in**: When Chrome, Firefox, Zoom, Slack, Teams, or Discord uses the microphone continuously (8s default), Koe shows a desktop notification (`Start` / `Dismiss`) instead of recording silently.
+2. **Dual-channel local transcription without WAV storage**: Captures microphone (`自分`) and PipeWire sink monitor (`相手`) separately via `pw-record`, slices utterances with Silero VAD, applies your dictionary, and discards raw audio immediately.
+3. **Top-bar indicator & one-click stop**: The GNOME Shell extension shows a non-focusable red pill (`● 会議録音中 MM:SS`) in the top bar; click it (or run `koe meeting stop`) to finalize.
+4. **Handoff to coding agents**: Saves YAML-frontmatter Markdown (`schema: koe.meeting.v1`) to `~/.local/share/koe/meetings/` (configurable to an Obsidian vault).
+
+```bash
+koe meeting start --title "Weekly Sync"
+koe meeting status
+koe meeting stop
+koe meeting list
+koe meeting latest --path   # Pass directly to Claude Code / Codex
+```
+
 ## Processing Flow
 
 ```mermaid
