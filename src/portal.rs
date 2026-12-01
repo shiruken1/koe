@@ -39,6 +39,8 @@ const RECONNECT_BASE_DELAY: Duration = Duration::from_secs(2);
 const RECONNECT_MAX_DELAY: Duration = Duration::from_secs(60);
 /// Consecutive failed attempts before giving up until an explicit restart.
 const RECONNECT_MAX_FAILURES: u32 = 6;
+/// How long closing a portal session may hold up shutdown or a reconnect.
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// A failure that retrying cannot fix without the user's involvement, such as a
 /// declined permission dialog. Retrying would only show the dialog again.
@@ -185,8 +187,8 @@ impl PortalKeyboard {
                 .await?,
         );
         let result = Self::initialize(desktop, session.clone()).await;
-        if result.is_err() && portal_still_running().await {
-            let _ = session.close().await;
+        if result.is_err() {
+            close_without_restart(session.as_ref()).await;
         }
         result
     }
@@ -492,9 +494,7 @@ async fn connect_and_listen(
     let result = shortcut_loop(&keyboard, mode, key, sender, ready).await;
     KEYBOARD.lock().await.take();
     // Revocation or a failed bind must not leave an unused control session alive.
-    if portal_still_running().await {
-        let _ = keyboard.session.close().await;
-    }
+    close_without_restart(keyboard.session.as_ref()).await;
     result
 }
 
@@ -510,9 +510,7 @@ async fn shortcut_loop(
         .create_session(CreateSessionOptions::default())
         .await?;
     let result = shortcut_events(keyboard, &portal, &session, mode, key, sender, ready).await;
-    if portal_still_running().await {
-        let _ = session.close().await;
-    }
+    close_without_restart(&session).await;
     result
 }
 
@@ -592,29 +590,50 @@ async fn portal_owner(connection: &zbus::Connection) -> Result<String> {
     Ok(bus.get_name_owner(name).await?.to_string())
 }
 
-/// Whether the portal service has an owner right now. Unlike [`portal_owner`],
-/// this never starts the service.
-async fn portal_running(connection: &zbus::Connection) -> bool {
-    let Ok(bus) = zbus::fdo::DBusProxy::new(connection).await else {
-        return false;
+/// Close a portal session without ever starting the portal.
+///
+/// The call goes to the portal's unique bus name instead of its well-known
+/// name. D-Bus activates services only through well-known names, so when the
+/// portal has stopped (its sessions vanish with it) the call just fails rather
+/// than starting a fresh portal. During logout such a fresh portal belonged to
+/// the dying session and stayed stuck, so GNOME's screen recorder failed to
+/// start in the next login.
+async fn close_without_restart(session: &impl serde::Serialize) {
+    let Some(connection) = CONNECTION.get() else {
+        return;
     };
-    let Ok(name) = zbus::names::BusName::try_from("org.freedesktop.portal.Desktop") else {
-        return false;
+    let path = match serde_json::to_value(session).and_then(serde_json::from_value::<String>) {
+        Ok(path) => path,
+        Err(e) => {
+            tracing::debug!("Could not read the portal session path: {}", e);
+            return;
+        }
     };
-    bus.name_has_owner(name).await.unwrap_or(false)
+    if let Err(e) = close_at_owner(connection, &path).await {
+        tracing::debug!("Portal session was not closed: {:#}", e);
+    }
 }
 
-/// Whether closing a portal session is still needed and safe.
-///
-/// A stopped portal takes its sessions with it, and calling `Close` on its
-/// well-known name would start a fresh portal through D-Bus activation. During
-/// logout that new portal belonged to the dying session and stayed stuck, so
-/// GNOME's screen recorder failed to start in the next login.
-async fn portal_still_running() -> bool {
-    match CONNECTION.get() {
-        Some(connection) => portal_running(connection).await,
-        None => false,
-    }
+async fn close_at_owner(connection: &zbus::Connection, path: &str) -> Result<()> {
+    let bus = zbus::fdo::DBusProxy::new(connection).await?;
+    let name: zbus::names::BusName<'_> = "org.freedesktop.portal.Desktop".try_into()?;
+    // Fails when nobody owns the name; unlike a call to the name, it never activates.
+    let owner = bus.get_name_owner(name).await?;
+    let path = zbus::ObjectPath::try_from(path)?;
+    // A portal that is exiting may never answer; shutdown must not wait on it.
+    tokio::time::timeout(
+        CLOSE_TIMEOUT,
+        connection.call_method(
+            Some(owner.as_str()),
+            path,
+            Some("org.freedesktop.portal.Session"),
+            "Close",
+            &(),
+        ),
+    )
+    .await
+    .context("portal did not answer Close")??;
+    Ok(())
 }
 
 async fn ordered_shortcut_signals(conn: &zbus::Connection) -> Result<zbus::MessageStream> {
@@ -713,21 +732,45 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn portal_running_checks_the_owner_without_starting_the_portal() {
+    async fn closing_a_session_skips_a_stopped_portal_and_reaches_a_running_one() {
+        // Without an owner the call fails instead of activating the portal.
         let bus = PrivateBus::start();
         let client = bus.connect().await;
-        assert!(!portal_running(&client).await);
+        let path = "/org/freedesktop/portal/desktop/session/1_1/koe";
+        let error = close_at_owner(&client, path).await.unwrap_err();
+        assert!(
+            matches!(
+                error.downcast_ref::<zbus::fdo::Error>(),
+                Some(zbus::fdo::Error::NameHasNoOwner(_))
+            ),
+            "{error:#}"
+        );
+        // With a running portal, Close is delivered to its unique name.
         let server = bus.fake_portal().await;
-        assert!(portal_running(&client).await);
-        drop(server);
-        // The name is released asynchronously once the owner disconnects.
-        for _ in 0..50 {
-            if !portal_running(&client).await {
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-        panic!("portal name still owned after its owner disconnected");
+        let mut calls = zbus::MessageStream::for_match_rule(
+            zbus::MatchRule::builder()
+                .msg_type(zbus::message::Type::MethodCall)
+                .member("Close")
+                .build()
+                .unwrap(),
+            &server,
+            None,
+        )
+        .await
+        .unwrap();
+        let closing = tokio::spawn(async move { close_at_owner(&client, path).await });
+        let call = tokio::time::timeout(Duration::from_secs(5), calls.next())
+            .await
+            .expect("Close reached the portal")
+            .unwrap()
+            .unwrap();
+        let header = call.header();
+        assert_eq!(header.path().unwrap().as_str(), path);
+        assert_eq!(
+            header.destination().unwrap().to_string(),
+            server.unique_name().unwrap().to_string()
+        );
+        closing.abort();
     }
 
     #[tokio::test]
