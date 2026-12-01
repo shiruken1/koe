@@ -185,7 +185,7 @@ impl PortalKeyboard {
                 .await?,
         );
         let result = Self::initialize(desktop, session.clone()).await;
-        if result.is_err() {
+        if result.is_err() && portal_still_running().await {
             let _ = session.close().await;
         }
         result
@@ -492,7 +492,9 @@ async fn connect_and_listen(
     let result = shortcut_loop(&keyboard, mode, key, sender, ready).await;
     KEYBOARD.lock().await.take();
     // Revocation or a failed bind must not leave an unused control session alive.
-    let _ = keyboard.session.close().await;
+    if portal_still_running().await {
+        let _ = keyboard.session.close().await;
+    }
     result
 }
 
@@ -508,7 +510,9 @@ async fn shortcut_loop(
         .create_session(CreateSessionOptions::default())
         .await?;
     let result = shortcut_events(keyboard, &portal, &session, mode, key, sender, ready).await;
-    let _ = session.close().await;
+    if portal_still_running().await {
+        let _ = session.close().await;
+    }
     result
 }
 
@@ -586,6 +590,31 @@ async fn portal_owner(connection: &zbus::Connection) -> Result<String> {
         }
     }
     Ok(bus.get_name_owner(name).await?.to_string())
+}
+
+/// Whether the portal service has an owner right now. Unlike [`portal_owner`],
+/// this never starts the service.
+async fn portal_running(connection: &zbus::Connection) -> bool {
+    let Ok(bus) = zbus::fdo::DBusProxy::new(connection).await else {
+        return false;
+    };
+    let Ok(name) = zbus::names::BusName::try_from("org.freedesktop.portal.Desktop") else {
+        return false;
+    };
+    bus.name_has_owner(name).await.unwrap_or(false)
+}
+
+/// Whether closing a portal session is still needed and safe.
+///
+/// A stopped portal takes its sessions with it, and calling `Close` on its
+/// well-known name would start a fresh portal through D-Bus activation. During
+/// logout that new portal belonged to the dying session and stayed stuck, so
+/// GNOME's screen recorder failed to start in the next login.
+async fn portal_still_running() -> bool {
+    match CONNECTION.get() {
+        Some(connection) => portal_running(connection).await,
+        None => false,
+    }
 }
 
 async fn ordered_shortcut_signals(conn: &zbus::Connection) -> Result<zbus::MessageStream> {
@@ -681,6 +710,24 @@ mod tests {
                 .unwrap();
             server
         }
+    }
+
+    #[tokio::test]
+    async fn portal_running_checks_the_owner_without_starting_the_portal() {
+        let bus = PrivateBus::start();
+        let client = bus.connect().await;
+        assert!(!portal_running(&client).await);
+        let server = bus.fake_portal().await;
+        assert!(portal_running(&client).await);
+        drop(server);
+        // The name is released asynchronously once the owner disconnects.
+        for _ in 0..50 {
+            if !portal_running(&client).await {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("portal name still owned after its owner disconnected");
     }
 
     #[tokio::test]
