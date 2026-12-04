@@ -15,7 +15,7 @@ Koe（声）は、Ubuntu で使える日本語のための AI 音声入力アプ
 
 ### Aqua Voice や Superwhisper のような AI 音声入力を、Ubuntu で使えますか？
 
-使えます。Koe は、Mac や Windows の AI 音声入力アプリ（Aqua Voice、Superwhisper、Wispr Flow など）と同じ種類の道具を Ubuntu で使うためのオープンソースのアプリです。話した内容を Whisper で文字に起こし、Claude・ChatGPT・Ollama のどれかで句読点の入った書き言葉に整えてから、フォーカスのあるアプリに入力します。
+使えます。Koe は、Aqua Voice、Superwhisper、Wispr Flow などの AI 音声入力アプリと同じ種類の道具を Ubuntu で使うための、オープンソースのアプリです。話した内容を Whisper で文字に起こし、Claude・ChatGPT・Ollama のどれかで句読点の入った書き言葉に整えてから、フォーカスのあるアプリに入力します。
 
 ### Koe は無料ですか？
 

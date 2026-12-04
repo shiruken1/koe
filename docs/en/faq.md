@@ -15,7 +15,7 @@ This page describes Koe 0.18.0 (December 2026). [日本語]({{ '/faq/' | relativ
 
 ### Is there something like Wispr Flow, Superwhisper or Aqua Voice for Linux?
 
-Yes. Koe is an open-source app for Ubuntu that does the same kind of job as the AI dictation apps on macOS and Windows. It transcribes your speech with Whisper, has Claude, ChatGPT or Ollama add punctuation and fix recognition errors, and types the result into the focused app.
+Yes. Koe is an open-source app for Ubuntu that does the same kind of job as AI dictation apps such as Wispr Flow, Superwhisper and Aqua Voice. It transcribes your speech with Whisper, has Claude, ChatGPT or Ollama add punctuation and fix recognition errors, and types the result into the focused app.
 
 ### Is Koe free?
 
