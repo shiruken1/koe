@@ -367,6 +367,16 @@ domain = "software development"
 notes = "Prefer English for programming language and tool names"
 ```
 
+## FAQ
+
+- **Does it work on Wayland with GNOME?** — Yes. Koe runs on Ubuntu 26.04 with GNOME on Wayland through the standard desktop portals.
+- **Do I need ydotool or wtype?** — No, not on Wayland. You do not need to join the input group either.
+- **Can it run fully offline?** — Yes. With whisper.cpp + Ollama, neither audio nor text leaves your machine.
+- **Can I dictate into a terminal or Claude Code?** — Yes. Koe picks the paste shortcut that fits the target app.
+- **Does it work for languages other than Japanese?** — Yes. Set the recognition language to any language Whisper supports.
+
+More answers are on the [FAQ page](https://shuhei0866.github.io/koe/en/faq/).
+
 ## Tech Stack
 
 | Function | Crate |

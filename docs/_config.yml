@@ -1,0 +1,7 @@
+title: Koe
+description: Ubuntu で使える、日本語のための AI 音声入力・リアルタイム文字起こし
+lang: ja
+theme: jekyll-theme-primer
+plugins:
+  - jekyll-seo-tag
+  - jekyll-sitemap
