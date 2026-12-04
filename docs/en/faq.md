@@ -71,7 +71,7 @@ Yes, when it pastes Japanese or multi-line text on Wayland. Koe pastes through t
 
 ### Can I see the text while I am still speaking?
 
-Yes. While you record, an overlay shows what has been recognized so far. This live view works with local whisper.cpp recognition only, and on GNOME Wayland it needs the bundled GNOME Shell extension. Only the final text, after you stop recording, is typed into the app.
+Yes. While you record, an overlay shows what has been recognized so far. This live view works only when local whisper.cpp recognition runs on a GPU (it is not shown while recognizing on the CPU). On GNOME Wayland it also needs the bundled GNOME Shell extension. Only the final text, after you stop recording, is typed into the app.
 
 ### If transcription worked but no text appeared, is what I said lost?
 
@@ -117,8 +117,8 @@ It depends on the engines you choose.
 |---|---|
 | whisper.cpp + Ollama | Nothing |
 | whisper.cpp + ChatGPT | Dictionary-corrected text and fixed formatting instructions (to OpenAI) |
-| whisper.cpp + Claude API | The transcript, plus the active window title and app name on X11 (to Anthropic) |
-| Any setup using the OpenAI transcription API | Audio (to OpenAI) |
+| whisper.cpp + Claude API | The transcript, your term dictionary and the learned memory (to Anthropic). On X11, the active window title and app name are sent too |
+| Any setup using the OpenAI transcription API | Audio (to OpenAI). If cleanup uses Claude or ChatGPT, what the rows above list is also sent to that service |
 
 To stop sending window information, start Koe with `koe --no-context`. The full table is in the [Privacy section of the README](https://github.com/shuhei0866/koe/blob/main/README.en.md#privacy).
 
