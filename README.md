@@ -362,6 +362,16 @@ dbus-monitor --session "type='signal',interface='org.freedesktop.portal.GlobalSh
 
 GNOME が Koe 用に保存しているショートカットは `dconf dump /org/gnome/settings-daemon/global-shortcuts/` で確認できます。
 
+## よくある質問
+
+- **Ubuntu の Wayland（GNOME）で使えますか？** — 使えます。Ubuntu 26.04 の GNOME（Wayland）で、標準のデスクトップポータルを使って動きます。
+- **ydotool や wtype の設定は必要ですか？** — Wayland では必要ありません。input グループへの追加も不要です。
+- **オフラインで使えますか？** — 使えます。whisper.cpp + Ollama なら、音声もテキストもマシンの外に出ません。
+- **ターミナルや Claude Code に入力できますか？** — できます。貼り付けのキーを入力先に合わせて切り替えます。
+- **GPU がなくても使えますか？** — 使えます。CPU で認識します（軽いモデルを指定できます）。
+
+ほかの質問は [よくある質問のページ](https://shuhei0866.github.io/koe/faq/)にまとめています。
+
 ## 仕組み
 
 ```
