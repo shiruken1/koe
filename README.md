@@ -4,7 +4,7 @@
 [![Rust](https://img.shields.io/badge/Built%20with-Rust-orange.svg)](https://www.rust-lang.org/)
 [![Ubuntu](https://img.shields.io/badge/Ubuntu-26.04-E95420.svg)](https://ubuntu.com/)
 
-**日本語** | [English](README.en.md)
+**日本語** | [English](README.en.md) | [Koeの紹介ページ](https://shuhei0866.github.io/koe/)
 
 **Ubuntu で使える、日本語のための AI 音声入力・リアルタイム文字起こし。**
 
