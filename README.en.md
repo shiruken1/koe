@@ -4,7 +4,7 @@
 [![Rust](https://img.shields.io/badge/Built%20with-Rust-orange.svg)](https://www.rust-lang.org/)
 [![Linux](https://img.shields.io/badge/Platform-Linux-green.svg)](https://www.linux.org/)
 
-[日本語](README.md) | **English**
+[日本語](README.md) | **English** | [Koe homepage (Japanese)](https://shuhei0866.github.io/koe/)
 
 **AI voice input and real-time speech-to-text transcription for Linux (Ubuntu / GNOME Wayland) — open source and local-first.**
 
