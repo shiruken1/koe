@@ -6,11 +6,19 @@
 
 [日本語](README.md) | **English** | [Koe homepage (Japanese)](https://shuhei0866.github.io/koe/)
 
-**AI voice input and real-time speech-to-text transcription for Linux (Ubuntu / GNOME Wayland) — open source and local-first.**
+**Open-source voice typing for Linux with LLM cleanup. Hold a key, speak, and clean text is typed into the app you are using. Built for Ubuntu with GNOME on Wayland.**
 
-> 🎤 Press hotkey → Speak → Transcribe → AI formats → Text appears in your app
+> 🎤 Hold the hotkey → speak → Whisper transcribes → an LLM cleans up the text → it is typed into your app
 
 ![Demo: speaking Japanese with katakana tech terms ("rasuto", "weirando") types "Rust" and "Wayland" correctly into Claude Code](assets/demo.gif)
+
+Koe (声, "voice") is a voice dictation app for Linux in the style of Wispr Flow, Superwhisper and Aqua Voice. It transcribes speech with Whisper (whisper.cpp), then an LLM fixes recognition errors, adds punctuation and corrects technical terms before the text is typed. Both steps can run on your machine (whisper.cpp + Ollama), or the cleanup can use the Claude API or a ChatGPT plan. Koe is written in Rust, MIT-licensed, and used every day by its author.
+
+- **Works on GNOME Wayland** — the global shortcut and text input use the standard desktop portals, with no ydotool, wtype or uinput setup. X11 is supported too.
+- **LLM cleanup** — fixes misrecognized words, punctuation and technical terms using Claude, Ollama or ChatGPT.
+- **Fully local option** — with whisper.cpp and Ollama, neither audio nor text leaves your machine.
+- **Japanese-first, other languages supported** — Japanese is the default, and Japanese or multi-line text is entered intact. Set the recognition language to any language Whisper supports.
+- **Dictionary and memory** — a term dictionary and the corrections Koe has learned are applied to later recognition and cleanup.
 
 ![Settings UI](assets/screenshots/settings.png)
 
@@ -37,24 +45,19 @@ You can report a result without logs or audio.
 
 ## Why koe?
 
-macOS has polished voice input tools with AI post-processing, but Linux has had no equivalent — just raw STT with no intelligence behind it.
+Koe started when voice input tools with AI cleanup existed for macOS and Windows but not for Linux, where dictation meant raw speech-to-text. Some of those tools have since released Linux versions. Koe is the open-source one: it works on GNOME Wayland through the standard portals, can run entirely on your machine, and treats Japanese as a first-class language.
 
 The story behind koe and how it works on GNOME Wayland are written up (in Japanese) on [Zenn](https://zenn.dev/sal9000/articles/koe-ubuntu-voice-input).
 
-**koe** fills that gap:
-
-- **AI post-processing** — raw transcription is refined by an LLM that understands your context
-- **Context-aware** — reads the active window title/app to tailor output (code comments in an editor, natural prose in a doc)
-- **Fully local option** — whisper.cpp + Ollama means zero data leaves your machine
 - **Built in Rust** — single binary, low latency, minimal resource usage
-- **Dictionary support** — domain-specific term correction for accurate technical vocabulary
+- **Window context on X11** — on X11, with Claude or Ollama, the active window title and app name are passed to the LLM so the output fits where you are typing. This is unavailable on Wayland.
 
 ## Feature Comparison
 
 | Feature | **koe** | nerd-dictation | Google Docs Voice | No voice input |
 |---|---|---|---|---|
 | AI post-processing | Yes (Claude / Ollama / ChatGPT) | No | No | — |
-| Context-aware formatting | Yes (active window) | No | No | — |
+| Context-aware formatting | X11 only (active window) | No | No | — |
 | Fully local operation | Yes (whisper.cpp + Ollama) | Yes | No | — |
 | Custom dictionary | Yes (declarative TOML + AI-aware) | Yes (Python scripting) | No | — |
 | Hotkey modes | Push-to-talk + Toggle | Push-to-talk | Button | — |
@@ -65,7 +68,7 @@ The story behind koe and how it works on GNOME Wayland are written up (in Japane
 
 - **Speech Recognition**: Switch between whisper.cpp (local) and OpenAI transcription API (cloud, `gpt-transcribe` by default)
 - **AI Post-Processing**: Choose Claude API, Ollama (local LLM), or ChatGPT plan usage
-- **Context Awareness**: Active window info is sent to the AI for context-appropriate formatting
+- **Context Awareness (X11 only)**: With Claude or Ollama, active window info is sent to the AI for context-appropriate formatting. Unavailable on Wayland
 - **Dictionary Management**: Domain-specific term dictionaries improve recognition accuracy
 - **Silence Removal (VAD)**: Silero VAD drops silence before recognition, so silent recordings type nothing instead of hallucinated sentences
 - **Live Transcript**: While recording, the overlay shows what has been recognized so far (local whisper.cpp only). Only the final text is typed
