@@ -16,9 +16,9 @@ Koe (声, "voice") is a voice dictation app for Linux in the style of Wispr Flow
 
 - **Works on GNOME Wayland** — the global shortcut and text input use the standard desktop portals, with no ydotool, wtype or uinput setup. X11 is supported too.
 - **LLM cleanup** — fixes misrecognized words, punctuation and technical terms using Claude, Ollama or ChatGPT.
-- **Fully local option** — with whisper.cpp and Ollama, neither audio nor text leaves your machine.
+- **Fully local option** — with whisper.cpp and Ollama running on the same machine (the default), neither audio nor text leaves it.
 - **Japanese-first, other languages supported** — Japanese is the default, and Japanese or multi-line text is entered intact. Set the recognition language to any language Whisper supports.
-- **Dictionary and memory** — a term dictionary and the corrections Koe has learned are applied to later recognition and cleanup.
+- **Dictionary and memory** — a term dictionary corrects technical vocabulary. When Claude does the cleanup, Koe also learns from its corrections. The learned terms guide later recognition and are reused in cleanup with Claude or Ollama.
 
 ![Settings UI](assets/screenshots/settings.png)
 
