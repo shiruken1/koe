@@ -107,7 +107,7 @@ Yes. For Ollama you set the host address and the model, and for the Claude API y
 
 ### Can Koe run fully offline, without sending audio to the cloud?
 
-Yes. With whisper.cpp for recognition and Ollama for cleanup, Koe sends neither audio nor text off your machine, and needs no API key.
+Yes. With whisper.cpp for recognition and Ollama running on the same machine (the default) for cleanup, Koe sends neither audio nor text off your machine, and needs no API key. If you point Ollama at another machine, what the cleanup uses is sent to that machine.
 
 ### What data leaves my machine?
 
@@ -115,10 +115,10 @@ It depends on the engines you choose.
 
 | Setup | Sent externally |
 |---|---|
-| whisper.cpp + Ollama | Nothing |
+| whisper.cpp + Ollama | Nothing (when Ollama runs on the same machine, the default) |
 | whisper.cpp + ChatGPT | Dictionary-corrected text and fixed formatting instructions (to OpenAI) |
 | whisper.cpp + Claude API | The transcript, your term dictionary and the learned memory (to Anthropic). On X11, the active window title and app name are sent too |
-| Any setup using the OpenAI transcription API | Audio (to OpenAI). If cleanup uses Claude or ChatGPT, what the rows above list is also sent to that service |
+| Any setup using the OpenAI transcription API | Audio and the list of learned terms (to OpenAI). If cleanup uses Claude or ChatGPT, what the rows above list is also sent to that service |
 
 To stop sending window information, start Koe with `koe --no-context`. The full table is in the [Privacy section of the README](https://github.com/shuhei0866/koe/blob/main/README.en.md#privacy).
 

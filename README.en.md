@@ -391,7 +391,7 @@ notes = "Prefer English for programming language and tool names"
 
 - **Does it work on Wayland with GNOME?** — Yes. Koe runs on Ubuntu 26.04 with GNOME on Wayland through the standard desktop portals.
 - **Do I need ydotool or wtype?** — No, not on Wayland. You do not need to join the input group either.
-- **Can it run fully offline?** — Yes. With whisper.cpp + Ollama, neither audio nor text leaves your machine.
+- **Can it run fully offline?** — Yes. With whisper.cpp and Ollama running on the same machine (the default), neither audio nor text leaves it.
 - **Can I dictate into a terminal or Claude Code?** — Yes. Koe picks the paste shortcut that fits the target app.
 - **Does it work for languages other than Japanese?** — Yes. Set the recognition language to any language Whisper supports.
 
@@ -417,11 +417,13 @@ koe's behavior depends on your configuration. Here's what data goes where:
 | Configuration | Data sent externally | Data stays local |
 |---|---|---|
 | **whisper-rs + ChatGPT** | Dictionary-corrected text and fixed formatting instructions (to OpenAI) | Audio, window context, dictionary files, and learned notes |
-| **whisper-rs + Ollama** (fully local) | Nothing | Audio, transcription, window context, all processing |
-| **OpenAI transcription API + Ollama** | Audio (to OpenAI for STT) | Window context, post-processing |
-| **whisper-rs + Claude API** | Transcribed text + active window title/app name (to Anthropic) | Audio |
-| **OpenAI API + Claude API** | Audio (to OpenAI) + transcribed text + window context (to Anthropic) | — |
+| **whisper-rs + Ollama** (fully local) | Nothing (when Ollama runs on the same machine, the default) | Audio, transcription, window context, all processing |
+| **OpenAI transcription API + Ollama** | Audio and the list of learned terms (to OpenAI for STT) | Window context, post-processing |
+| **whisper-rs + Claude API** | Transcribed text, your term dictionary and the learned memory (to Anthropic). On X11, the active window title and app name are sent too | Audio |
+| **OpenAI API + Claude API** | Audio and the list of learned terms (to OpenAI). Transcribed text, your term dictionary, the learned memory and, on X11, window context (to Anthropic) | — |
 
 ChatGPT credentials are stored per account and workspace in GNOME Keyring. Use `Disconnect` on the `AI` page to sign out. If you reach a usage limit, review your usage and select `Resume formatting` when ready. If formatting fails, Koe pastes the dictionary-corrected transcript. [ChatGPT usage settings](https://chatgpt.com/settings/usage)
 
-**Note on context awareness:** When using cloud AI (Claude API), koe sends the active window title and application name along with the transcribed text. Window titles may contain sensitive information (file paths, URLs, email subjects). For maximum privacy, use the fully local setup (whisper-rs + Ollama).
+**Note on the Ollama host:** The Ollama host is configurable. If you point it at another machine, the transcribed text, your term dictionary, the learned memory and, on X11, window context are sent to that machine.
+
+**Note on context awareness:** When using cloud AI (Claude API) on X11, koe sends the active window title and application name along with the transcribed text. Window titles may contain sensitive information (file paths, URLs, email subjects). To stop sending window information, start Koe with `koe --no-context`. For maximum privacy, use the fully local setup (whisper-rs + Ollama).
