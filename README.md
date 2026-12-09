@@ -4,7 +4,7 @@
 [![Rust](https://img.shields.io/badge/Built%20with-Rust-orange.svg)](https://www.rust-lang.org/)
 [![Ubuntu](https://img.shields.io/badge/Ubuntu-26.04-E95420.svg)](https://ubuntu.com/)
 
-**日本語** | [English](README.en.md)
+**日本語** | [English](README.en.md) | [Koeの紹介ページ](https://shuhei0866.github.io/koe/)
 
 **Ubuntu で使える、日本語のための AI 音声入力・リアルタイム文字起こし。**
 
@@ -18,7 +18,7 @@ Mac や Windows には、話した内容を AI が読みやすい文章に整え
 - **日本語が前提** — 標準の認識言語は日本語。日本語や複数行のテキストも、入力欄に崩れずに入ります
 - **AI が文章に整える** — 認識の誤りを直し、句読点を補い、技術用語を正しい表記に直します（Claude / Ollama / ChatGPT）
 - **使うほど賢くなる** — 直した用語や文脈を AI が覚え、次の認識と整形に活かします
-- **全部ローカルでも動く** — whisper.cpp + Ollama なら、音声も文字起こし結果もマシンの外に出ません
+- **全部ローカルでも動く** — whisper.cpp と、同じマシンで動かす Ollama（既定）なら、音声も文字起こし結果もマシンの外に出ません
 
 ## 最初の一文
 
@@ -199,11 +199,14 @@ gnome-extensions enable koe-overlay@shuhei0866.github.io
 
 ## 会議の文字起こし（エージェント向け Markdown 保存）
 
+![会議の自動検出通知から録音を開始し、トップバーの赤ピルをクリックして停止した直後に、保存された Markdown を Claude Code が読み取って決定事項とタスクを整理するデモ](assets/meeting-demo.gif)
+
 Koe は通常の音声入力に加えて、PipeWire を使った会議の検出・2 系統文字起こし・Markdown 保存に対応しています。
 
 1. **会議の自動検出と通知確認**: Zoom / Slack / Teams / Discord / Chrome / Firefox などがマイクを一定時間（既定 8 秒）使い続けると、デスクトップ通知（`[開始]` / `[今回は無視]`）を出します。勝手に録音は始めません。
 2. **自分と相手を分離して逐次文字起こし**: `pw-record` でマイク（`自分`）とシステム音声モニター（`相手`）を別系統で受け取り、Silero VAD で発話区間を切り出して既存エンジン＋用語辞書で文字起こしします。生音声（WAV）はディスクに残しません。
-3. **エージェントへすぐ渡せる Markdown を保存**: 会議終了後（自動検出時はストリーム終了から 20 秒後、手動時は `koe meeting stop` 時）に、YAML frontmatter（`schema: koe.meeting.v1`）付きの Markdown を `~/.local/share/koe/meetings/` へ保存します（`[meeting].output_dir` で Obsidian Vault 等へ変更可能）。
+3. **トップバーで録音中を確認・ワンクリック停止**: 録音中は GNOME Shell 拡張がトップバー右側に経過時間つきの赤ピル（`● 会議録音中 MM:SS`）を表示し、ピルをクリックするだけで停止できます。
+4. **エージェントへすぐ渡せる Markdown を保存**: 会議終了後（自動検出時はストリーム終了から 20 秒後、手動時はピルクリックまたは `koe meeting stop` 時）に、YAML frontmatter（`schema: koe.meeting.v1`）付きの Markdown を `~/.local/share/koe/meetings/` へ保存します（`[meeting].output_dir` で Obsidian Vault 等へ変更可能）。
 
 会議録音中は通常のホットキー音声入力を一時抑制します。録音中は GNOME のトップバーに赤い「● 会議録音中」表示が出て、これをクリックすると録音を停止して Markdown を保存します（`koe meeting stop` と同じ動作）。手動操作やエージェント連携には `koe meeting` サブコマンドを使えます。
 
@@ -319,12 +322,14 @@ AI の整形に Claude を使っていると、Koe は覚えておく価値の�
 | 構成 | 外部に送るもの | 手元に残るもの |
 |---|---|---|
 | **whisper.cpp + ChatGPT** | 辞書適用済みテキストと固定の整形指示（OpenAI へ） | 音声、ウィンドウ情報、辞書ファイル、学習メモ |
-| **whisper.cpp + Ollama**（完全ローカル） | なし | 音声、認識結果、ウィンドウ情報、すべての処理 |
-| **OpenAI API + Ollama** | 音声（OpenAI へ、文字起こしのため） | ウィンドウ情報、整形 |
-| **whisper.cpp + Claude API** | 認識結果とアクティブウィンドウのタイトル・アプリ名（Anthropic へ） | 音声 |
-| **OpenAI API + Claude API** | 音声（OpenAI へ）、認識結果とウィンドウ情報（Anthropic へ） | — |
+| **whisper.cpp + Ollama**（完全ローカル） | なし（Ollama を同じマシンで動かす場合。既定） | 音声、認識結果、ウィンドウ情報、すべての処理 |
+| **OpenAI API + Ollama** | 音声と、学習した用語の一覧（OpenAI へ、文字起こしのため） | ウィンドウ情報、整形 |
+| **whisper.cpp + Claude API** | 認識結果、用語辞書の内容、学習メモの内容（Anthropic へ）。X11 ではアクティブウィンドウのタイトル・アプリ名も送ります | 音声 |
+| **OpenAI API + Claude API** | 音声と、学習した用語の一覧（OpenAI へ）。認識結果、用語辞書の内容、学習メモの内容、X11 ではウィンドウ情報（Anthropic へ） | — |
 
 ChatGPT の接続はアカウント・ワークスペースごとに GNOME Keyring に保存されます。切断は `AI` の `Disconnect` から行えます。利用枠に達したときは、使用量を確認してから `Resume formatting` で再開できます。整形を完了できない場合、Koe は辞書適用済みの文字起こしを貼り付けます。 [ChatGPT の使用量設定](https://chatgpt.com/settings/usage)
+
+**Ollama の接続先について:** Ollama の接続先は設定で変えられます。別のマシンに向けた場合は、認識結果、用語辞書の内容、学習メモの内容、X11 ではウィンドウ情報が、そのマシンへ送られます。
 
 **ウィンドウ情報について:** Claude API を使う場合、認識結果と一緒にアクティブウィンドウのタイトルとアプリ名を送ります（X11 のみ）。ウィンドウタイトルにはファイルパスや URL、メールの件名などが含まれることがあります。送りたくない場合は `koe --no-context` で起動するか、完全ローカル構成を使ってください。
 
@@ -358,6 +363,16 @@ dbus-monitor --session "type='signal',interface='org.freedesktop.portal.GlobalSh
 ```
 
 GNOME が Koe 用に保存しているショートカットは `dconf dump /org/gnome/settings-daemon/global-shortcuts/` で確認できます。
+
+## よくある質問
+
+- **Ubuntu の Wayland（GNOME）で使えますか？** — 使えます。Ubuntu 26.04 の GNOME（Wayland）で、標準のデスクトップポータルを使って動きます。
+- **ydotool や wtype の設定は必要ですか？** — Wayland では必要ありません。input グループへの追加も不要です。
+- **オフラインで使えますか？** — 使えます。whisper.cpp と、同じマシンで動かす Ollama（既定）なら、音声もテキストもマシンの外に出ません。
+- **ターミナルや Claude Code に入力できますか？** — できます。貼り付けのキーを入力先に合わせて切り替えます。
+- **GPU がなくても使えますか？** — 使えます。CPU で認識します（軽いモデルを指定できます）。
+
+ほかの質問は [よくある質問のページ](https://shuhei0866.github.io/koe/faq/)にまとめています。
 
 ## 仕組み
 

@@ -1,0 +1,83 @@
+---
+title: Koe — Ubuntu の日本語 AI 音声入力
+description: Koe は Ubuntu（GNOME Wayland）で使える日本語のための AI 音声入力・リアルタイム文字起こしアプリです。Whisper で文字に起こし、AI が書き言葉に整えて入力します。
+lang: ja
+permalink: /
+layout: home
+---
+{% assign demo_url = 'https://raw.githubusercontent.com/shuhei0866/koe/main/assets/demo.gif' %}
+<header class="site-header">
+  <div class="page-width site-header-inner">
+    <div class="brand">
+      <span class="brand-name">Koe</span>
+      <span class="brand-description">日本語音声入力・リアルタイム文字起こし</span>
+    </div>
+    <a href="https://github.com/shuhei0866/koe">GitHub <span class="license">MIT</span></a>
+  </div>
+</header>
+
+<main class="page-width hero">
+  <section class="intro" aria-labelledby="home-title">
+    <h1 id="home-title">Ubuntuで使える、日本語音声入力。</h1>
+    <p>ホットキーを押して話すと、AIで整えた文章がいま使っているアプリに入ります。</p>
+    <p class="flow" aria-label="入力の流れ">話す → 文字起こし・AI整形 → アプリへ入力</p>
+  </section>
+
+  <section class="example" aria-label="変換前後の例">
+    <div class="example-row">
+      <div class="example-input"><small>発話</small> ラスト、ウェイランド</div>
+      <span aria-hidden="true">→</span>
+      <div class="example-result"><small>整形・入力</small> <strong>Rust、Wayland</strong></div>
+    </div>
+    <p>専門用語を整えて、Claude Codeの入力欄に反映した実例です。</p>
+  </section>
+
+  <div class="trial">
+    <section class="compatibility" aria-labelledby="compatibility-title">
+      <div class="compatibility-heading">
+        <h2 id="compatibility-title">動作確認済みの環境</h2>
+        <small>記載外の環境は未確認</small>
+      </div>
+      <ul class="environment" aria-label="確認済みのOS・デスクトップ・アーキテクチャ">
+        <li>Ubuntu 26.04</li>
+        <li>GNOME Wayland</li>
+        <li>x86_64</li>
+      </ul>
+      <p><code>whisper.cpp</code> と <code>Ollama</code> を組み合わせると、音声認識と文章整形をローカルで行えます。</p>
+    </section>
+    <div class="actions">
+      <a class="button button-primary" href="https://github.com/shuhei0866/koe/releases/latest">最新リリースをダウンロード</a>
+      <a class="button" href="https://github.com/shuhei0866/koe#readme">インストール手順を見る</a>
+    </div>
+  </div>
+
+  <section class="demo" aria-labelledby="demo-title">
+    <div class="demo-header">
+      <h2 id="demo-title">実動デモ</h2>
+      <button type="button" class="button" id="open-demo" aria-haspopup="dialog" hidden>拡大表示</button>
+    </div>
+    <div class="demo-stage">
+      <p id="demo-loading" role="status" hidden>デモを読み込んでいます…</p>
+      <p id="demo-error" hidden>デモを読み込めませんでした。<a href="{{ demo_url }}">元のGIFを開く</a></p>
+      <img id="demo-image" src="{{ demo_url }}" width="960" height="619"
+           alt="日本語の発話がRust、Waylandという表記に整い、Claude Codeに入力される様子">
+    </div>
+  </section>
+</main>
+
+<footer class="page-width site-footer">
+  <nav aria-label="Koeの補足情報">
+    <a href="{{ '/faq/' | relative_url }}">よくある質問</a>
+    <a href="{{ '/en/faq/' | relative_url }}" lang="en">FAQ (English)</a>
+    <a href="https://zenn.dev/sal9000/articles/koe-ubuntu-voice-input">開発の経緯（Zenn）</a>
+  </nav>
+</footer>
+
+<dialog class="demo-dialog" id="demo-dialog" aria-labelledby="demo-dialog-title">
+  <div class="demo-header">
+    <h2 id="demo-dialog-title">Koeの実動デモ</h2>
+    <form method="dialog"><button class="button" autofocus>閉じる</button></form>
+  </div>
+  <img src="{{ demo_url }}" width="960" height="619" loading="lazy"
+       alt="日本語の発話が整形され、Claude Codeに入力されるKoeの実動デモ">
+</dialog>
