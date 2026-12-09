@@ -27,6 +27,8 @@ const TERMINAL_CLASSES: &[&str] = &[
     "sakura",
     // LXQt's default terminal.
     "qterminal",
+    // Drop-down terminal; pastes with Ctrl+Shift+V by default.
+    "tilda",
 ];
 
 /// Whether a WM_CLASS (or Wayland app id) belongs to a terminal emulator.
@@ -214,6 +216,7 @@ mod tests {
             "org.wezfurlong.wezterm",
             // xprop output for LXQt's QTerminal on X11.
             r#"WM_CLASS(STRING) = "qterminal", "qterminal""#,
+            r#"WM_CLASS(STRING) = "tilda", "Tilda""#,
         ] {
             assert!(is_terminal_class(class), "{class} should be a terminal");
         }
