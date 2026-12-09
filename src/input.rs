@@ -25,6 +25,8 @@ const TERMINAL_CLASSES: &[&str] = &[
     "tilix",
     "st-256color",
     "sakura",
+    // LXQt's default terminal.
+    "qterminal",
 ];
 
 /// Whether a WM_CLASS (or Wayland app id) belongs to a terminal emulator.
@@ -210,6 +212,8 @@ mod tests {
             "kitty",
             "Alacritty",
             "org.wezfurlong.wezterm",
+            // xprop output for LXQt's QTerminal on X11.
+            r#"WM_CLASS(STRING) = "qterminal", "qterminal""#,
         ] {
             assert!(is_terminal_class(class), "{class} should be a terminal");
         }
